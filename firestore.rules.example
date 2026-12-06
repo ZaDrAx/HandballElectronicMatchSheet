@@ -1,0 +1,25 @@
+// EXEMPLE de règles Firestore (à tester dans le « Simulateur de règles » de la console avant de publier).
+// Sans authentification, aucune règle ne peut distinguer un arbitre d'un inconnu : ceci réduit la surface d'attaque,
+// mais l'étape suivante recommandée est Firebase Authentication (même anonyme) + App Check.
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Feuilles de match : l'appli ne fait que créer/mettre à jour, et un « get » pour détecter un ID déjà utilisé.
+    // Pas de liste (impossible d'énumérer les matchs), pas de suppression.
+    match /matches/{matchId} {
+      allow get: if true;
+      allow list, delete: if false;
+      allow create, update: if request.resource.data.keys().hasAll(['matchInfo', 'matchData', 'teams', 'logs', 'matchState'])
+                            && request.resource.data.logs is list
+                            && request.resource.data.matchState in ['live', 'post-match'];
+    }
+
+    // Équipes / rosters (noms de joueurs, dont des mineurs) : la lecture est nécessaire à l'appli.
+    // À restreindre à « request.auth != null » dès qu'une authentification est en place.
+    match /teams/{teamId} {
+      allow read, create, update: if true;
+      allow delete: if false;
+    }
+  }
+}

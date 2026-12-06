@@ -1,0 +1,1061 @@
+<!DOCTYPE html>
+<html lang="fr" data-bs-theme="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <title>Feuille de match v5.129.0</title>
+    
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Teko:wght@300;400;600;700&family=Inter:wght@300;400;600&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.1/font/bootstrap-icons.css">
+    
+    <link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+
+<div id="error-display" style="display:none; position:fixed; top:0; width:100%; background:red; color:white; z-index:9999; padding:5px; text-align:center;"></div>
+
+<div id="app" class="app-container" :class="matchState === 'live' ? 'mode-live' : 'mode-config'" v-cloak>
+
+    <div v-if="notification.show" 
+         class="toast-notification" 
+         :class="notification.type === 'success' ? 'toast-success' : 'toast-error'"
+         @click="notification.show = false">
+        
+        <i :class="notification.type === 'success' ? 'bi bi-check-circle-fill' : 'bi bi-exclamation-triangle-fill'" class="fs-3"></i>
+        
+        <div>{{ notification.message }}</div>
+        <div class="toast-progress-bar"></div>
+    </div>
+
+    <div v-if="isEditMode" class="edit-mode-banner flex-shrink-0">
+        <i class="bi bi-exclamation-triangle-fill"></i> MODE ÉDITION ACTIVÉ
+        <button @click="confirmReset" class="btn-raz ms-3">RÉINITIALISER TOUT</button>
+    </div>
+
+    <div v-if="isPeriodEnded" class="period-end-overlay">
+        <h1 class="overlay-title">FIN DE {{ timer.period > matchInfo.options.periods ? 'MATCH' : 'PÉRIODE' }}</h1>
+        <div class="overlay-subtitle text-white">Score : {{ matchData.homeScore }} - {{ matchData.guestScore }}</div>
+        <button @click="closePeriodOverlay" class="btn-overlay"><i class="bi bi-arrow-return-left me-2"></i> Accéder à la feuille de match</button>
+    </div>
+
+    <div v-if="isInBreak" class="break-overlay">
+        <h2 class="text-white text-uppercase mb-2">Pause en cours</h2>
+        <div class="break-timer-disp">{{ formattedBreakTime }}</div>
+        
+        <div class="break-stats-box mb-4">
+            <div class="row g-0">
+                <div class="col-6 border-end border-secondary pe-4">
+                    <div class="text-end">
+                        <div class="stats-team-name" :style="{color: matchData.homeColor}">{{ matchData.homeName }}</div>
+                        <div class="stats-score text-white">{{ matchData.homeScore }}</div>
+                    </div>
+                    <div class="break-player-list custom-scroll mt-2">
+                        <div v-for="p in sanctionedHome" :key="p.id" class="break-player-row">
+                            <span class="fw-bold">#{{p.number||p.role}} {{p.lastname}}</span>
+                            <div class="d-flex gap-1">
+                                <span v-if="p.stats.sanctions.includes('YELLOW')" class="badge bg-warning text-dark px-1 py-0">🟨</span>
+                                <span v-for="n in p.stats.sanctions.filter(s=>s==='2min')" class="badge bg-secondary px-1 py-0">2'</span>
+                                <span v-if="p.stats.sanctions.includes('RED')" class="badge bg-danger px-1 py-0">🟥</span>
+                                <span v-if="p.stats.sanctions.includes('BLUE')" class="badge bg-primary px-1 py-0">🟦</span>
+                            </div>
+                        </div>
+                        <div v-if="sanctionedHome.length===0" class="text-white-50 text-center small fst-italic">RAS</div>
+                    </div>
+                </div>
+
+                <div class="col-6 ps-4">
+                    <div class="text-start">
+                        <div class="stats-team-name" :style="{color: matchData.guestColor}">{{ matchData.guestName }}</div>
+                        <div class="stats-score text-white">{{ matchData.guestScore }}</div>
+                    </div>
+                    <div class="break-player-list custom-scroll mt-2">
+                        <div v-for="p in sanctionedGuest" :key="p.id" class="break-player-row">
+                            <span class="fw-bold">#{{p.number||p.role}} {{p.lastname}}</span>
+                            <div class="d-flex gap-1">
+                                <span v-if="p.stats.sanctions.includes('YELLOW')" class="badge bg-warning text-dark px-1 py-0">🟨</span>
+                                <span v-for="n in p.stats.sanctions.filter(s=>s==='2min')" class="badge bg-secondary px-1 py-0">2'</span>
+                                <span v-if="p.stats.sanctions.includes('RED')" class="badge bg-danger px-1 py-0">🟥</span>
+                                <span v-if="p.stats.sanctions.includes('BLUE')" class="badge bg-primary px-1 py-0">🟦</span>
+                            </div>
+                        </div>
+                        <div v-if="sanctionedGuest.length===0" class="text-white-50 text-center small fst-italic">RAS</div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div v-if="timer.period < matchInfo.options.periods" class="d-flex justify-content-center">
+            <button @click="startNextPeriod" class="btn-overlay">
+                <i class="bi bi-play-circle-fill me-2"></i> Lancer la Période Suivante
+            </button>
+        </div>
+        <div v-else class="d-flex gap-4 justify-content-center">
+             <button @click="startNextPeriod" class="btn-overlay">
+                <i class="bi bi-stopwatch-fill me-2"></i> Prolongations
+            </button>
+             <button @click="endMatch" class="btn-overlay" style="background:#dc3545; color:white; box-shadow:0 10px 30px rgba(220,53,69,0.4)">
+                <i class="bi bi-flag-fill me-2"></i> Fin du Match
+            </button>
+        </div>
+    </div>
+
+
+    <div v-if="matchState === 'config'" class="h-100 d-flex flex-column p-3 align-items-center justify-content-center">
+        <div class="d-flex justify-content-between align-items-center mb-3 flex-shrink-0 w-100">
+            <div class="d-flex align-items-center gap-3">
+                <h4 class="m-0 text-accent fw-bold">CONFIGURATION</h4>
+                <span class="badge" :class="dbStatusClass" style="font-size:0.65rem">{{ dbStatusText }}</span>
+            </div>
+            <div class="d-flex gap-2">
+                <button v-if="hasSavedData" @click="loadBackup" class="btn btn-sm btn-secondary" style="font-size:0.8rem">{{ restoreLabel }}</button>
+                <button @click="startMatch" class="btn btn-success fw-bold px-4 btn-sm">COUP D'ENVOI</button>
+            </div>
+        </div>
+        
+        <div class="row g-3 flex-grow-1 overflow-hidden pb-4 w-100">
+            <div class="col-md-4 d-flex flex-column gap-3 overflow-auto custom-scroll h-100">
+                <div class="glass-panel p-3">
+                    <h6 class="text-uppercase mb-2 text-accent fw-bold" style="font-size:0.85rem">Infos Match</h6>
+                    <div class="row g-2">
+                        <div class="col-12"><label class="form-label-sm">ID Match</label><input v-model="matchInfo.matchId" class="form-control form-control-sm form-control-dark" placeholder="ID..."></div>
+                        <div class="col-6"><label class="form-label-sm">Date</label><input v-model="matchInfo.date" type="date" class="form-control form-control-sm form-control-dark"></div>
+                        <div class="col-6"><label class="form-label-sm">Heure</label><input v-model="matchInfo.time" type="time" class="form-control form-control-sm form-control-dark"></div>
+                        <div class="col-12"><label class="form-label-sm">Lieu</label><input v-model="matchInfo.location" type="text" class="form-control form-control-sm form-control-dark"></div>
+                        
+                        <div class="col-6">
+                            <label class="form-label-sm">Catégorie</label>
+                            <select v-model="selectedCategory" @change="onCategoryChange" class="form-select form-select-sm form-select-dark">
+                                <option value="" disabled>Choisir...</option>
+                                <option v-for="cat in predefinedCategories" :value="cat">{{ cat }}</option>
+                                <option value="OTHER">Autre...</option>
+                            </select>
+                            <input v-if="selectedCategory === 'OTHER'" v-model="matchInfo.category" type="text" class="form-control form-control-sm form-control-dark mt-1" placeholder="Précisez..." ref="customCatInput">
+                        </div>
+
+                        <div class="col-6">
+                            <label class="form-label-sm">Compétition</label>
+                            <select v-model="selectedCompetition" @change="onCompetitionChange" class="form-select form-select-sm form-select-dark">
+                                <option value="" disabled>Choisir...</option>
+                                <option v-for="comp in predefinedCompetitions" :value="comp">{{ comp }}</option>
+                                <option value="OTHER">Autre...</option>
+                            </select>
+                            <input v-if="selectedCompetition === 'OTHER'" v-model="matchInfo.competition" type="text" class="form-control form-control-sm form-control-dark mt-1" placeholder="Précisez..." ref="customCompInput">
+                        </div></div>
+                </div>
+                <div class="glass-panel p-3">
+                    <h6 class="text-uppercase mb-2 text-white fw-bold" style="font-size:0.85rem">Officiels</h6>
+                    <div class="row g-2">
+                        <div class="col-12"><label class="form-label-sm">Arbitres</label><input v-model="matchInfo.officials.arb1" class="form-control form-control-sm form-control-dark mb-1" placeholder="Arb. 1"><input v-model="matchInfo.officials.arb2" class="form-control form-control-sm form-control-dark" placeholder="Arb. 2"></div>
+                        <div class="col-12"><label class="form-label-sm">Table</label><input v-model="matchInfo.officials.sec" class="form-control form-control-sm form-control-dark mb-1" placeholder="Secrétaire"><input v-model="matchInfo.officials.chrono" class="form-control form-control-sm form-control-dark" placeholder="Chronométreur"></div>
+                    </div>
+                </div>
+                <div class="glass-panel p-3">
+                    <h6 class="text-uppercase mb-2 text-white fw-bold" style="font-size:0.85rem">Règles</h6>
+                    <div class="row g-2">
+                        <div class="col-6"><label class="form-label-sm">Mi-temps (min)</label><input v-model.number="matchInfo.options.halfDuration" type="number" class="form-control form-control-sm form-control-dark text-center no-spinners"></div>
+                        <div class="col-6"><label class="form-label-sm">Périodes</label><input v-model.number="matchInfo.options.periods" type="number" class="form-control form-control-sm form-control-dark text-center no-spinners"></div>
+                        <div class="col-6"><label class="form-label-sm">Prolongation (min)</label><input v-model.number="matchInfo.options.extraDuration" type="number" class="form-control form-control-sm form-control-dark text-center no-spinners"></div>
+                        <div class="col-6"><label class="form-label-sm">Pause (min)</label><input v-model.number="matchInfo.options.breakDuration" type="number" class="form-control form-control-sm form-control-dark text-center no-spinners"></div>
+                        <div class="col-6"><label class="form-label-sm text-warning">Exclusion (min)</label><input v-model.number="matchInfo.options.suspensionDuration" type="number" class="form-control form-control-sm form-control-dark text-center text-warning fw-bold no-spinners"></div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="col-md-4 d-flex flex-column h-100">
+                <div class="glass-panel p-3 h-100 d-flex flex-column">
+                    <div class="d-flex justify-content-between align-items-center mb-2 flex-shrink-0">
+                        <span class="badge" style="background:var(--fresh-sky);color:var(--yale-blue);font-size:0.8rem">DOMICILE</span>
+                        <small class="text-muted" style="font-size:0.75rem">{{ countPresent(config.homePlayers) }} / 14</small>
+                        <button @click="openSelector('home')" class="btn btn-sm btn-outline-info py-0" style="font-size:0.75rem">Charger</button>
+                    </div>
+                    <div class="d-flex gap-2 mb-2 align-items-center flex-shrink-0">
+                        <input type="color" v-model="matchData.homeColor" class="form-control form-control-color" style="width:30px;height:30px;border:none;padding:0">
+                        <input v-model="matchData.homeName" class="form-control form-control-sm form-control-dark fw-bold text-uppercase" style="font-size:1rem">
+                    </div>
+                    <div class="flex-grow-1 overflow-auto pe-1 custom-scroll">
+                        <transition-group name="list" tag="div">
+                            <div v-for="(p, i) in sortedHomeConfig" :key="p.id" class="player-row-config" :class="p.isPresent ? 'present' : 'absent'">
+                                <div style="width:5%" class="d-flex justify-content-center"><div class="form-check form-switch ps-0"><input class="form-check-input ms-0" type="checkbox" v-model="p.isPresent"></div></div>
+                                <div style="width:5%" class="text-center"><span class="gb-emoji-config" :class="{active: p.isGoalie}" @click.stop="p.isGoalie=!p.isGoalie">🛡️</span></div>
+                                <div style="width:15%"><input v-model.lazy="p.number" class="form-control form-control-sm form-control-dark text-center px-0 fw-bold" placeholder="#"></div>
+                                <div style="width:40%"><input v-model="p.lastname" @input="formatLastname(p)" class="form-control form-control-sm form-control-dark" placeholder="Nom"></div>
+                                <div style="width:30%"><input v-model="p.firstname" @input="formatFirstname(p)" class="form-control form-control-sm form-control-dark" placeholder="Prénom"></div>
+                                <i @click="removeListRaw('homePlayers', config.homePlayers.indexOf(p))" class="bi bi-x text-danger cursor-pointer ms-auto opacity-50 hover-opacity-100"></i>
+                            </div>
+                        </transition-group>
+                        <button @click="addConfigPlayer('home')" class="btn btn-sm w-100 mt-2 btn-outline-secondary opacity-50 py-0" style="font-size:0.7rem">+ Joueur</button>
+                    </div>
+                    <div class="mt-2 pt-2 border-top border-secondary flex-shrink-0">
+                        <div v-for="(s, i) in config.homeStaff" :key="s.id" class="player-row-config py-1" :class="s.isPresent ? 'present' : 'absent'">
+                            <div style="width:5%" class="d-flex justify-content-center">
+                                <div class="form-check form-switch ps-0">
+                                    <input class="form-check-input ms-0" type="checkbox" v-model="s.isPresent">
+                                </div>
+                            </div>
+                            <div style="width:15%">
+                                <input v-model="s.role" class="form-control form-control-sm form-control-dark text-center px-0 fw-bold" placeholder="Rôle">
+                            </div>
+                            <div style="width:40%">
+                                <input v-model="s.lastname" @input="formatLastname(s)" class="form-control form-control-sm form-control-dark" placeholder="NOM">
+                            </div>
+                            <div style="width:35%">
+                                <input v-model="s.firstname" @input="formatFirstname(s)" class="form-control form-control-sm form-control-dark" placeholder="Prénom">
+                            </div>
+                            <i @click="removeListRaw('homeStaff', i)" class="bi bi-x text-danger cursor-pointer ms-1 opacity-50 hover-opacity-100"></i>
+                        </div>
+                        <button @click="addConfigStaff('home')" class="btn btn-sm w-100 mt-1 btn-outline-secondary opacity-50 py-0" style="font-size:0.7rem">+ Staff</button>
+                    </div>
+                </div>
+            </div>
+
+            <div class="col-md-4 d-flex flex-column h-100">
+                <div class="glass-panel p-3 h-100 d-flex flex-column">
+                    <div class="d-flex justify-content-between align-items-center mb-2 flex-shrink-0">
+                        <span class="badge" style="background:var(--frozen-water);color:var(--yale-blue);font-size:0.8rem">VISITEUR</span>
+                        <small class="text-muted" style="font-size:0.75rem">{{ countPresent(config.guestPlayers) }} / 14</small>
+                        <button @click="openSelector('guest')" class="btn btn-sm btn-outline-info py-0" style="font-size:0.75rem">Charger</button>
+                    </div>
+                    <div class="d-flex gap-2 mb-2 align-items-center flex-shrink-0">
+                        <input type="color" v-model="matchData.guestColor" class="form-control form-control-color" style="width:30px;height:30px;border:none;padding:0">
+                        <input v-model="matchData.guestName" class="form-control form-control-sm form-control-dark fw-bold text-uppercase" style="font-size:1rem">
+                    </div>
+                    <div class="flex-grow-1 overflow-auto pe-1 custom-scroll">
+                        <transition-group name="list" tag="div">
+                            <div v-for="(p, i) in sortedGuestConfig" :key="p.id" class="player-row-config" :class="p.isPresent ? 'present' : 'absent'">
+                                <div style="width:5%" class="d-flex justify-content-center"><div class="form-check form-switch ps-0"><input class="form-check-input ms-0" type="checkbox" v-model="p.isPresent"></div></div>
+                                <div style="width:5%" class="text-center"><span class="gb-emoji-config" :class="{active: p.isGoalie}" @click.stop="p.isGoalie=!p.isGoalie">🛡️</span></div>
+                                <div style="width:15%"><input v-model.lazy="p.number" class="form-control form-control-sm form-control-dark text-center px-0 fw-bold" placeholder="#"></div>
+                                <div style="width:60%"><input v-model="p.lastname" @input="formatLastname(p)" class="form-control form-control-sm form-control-dark" placeholder="Nom"></div>
+                                <div style="width:30%"><input v-model="p.firstname" @input="formatFirstname(p)" class="form-control form-control-sm form-control-dark" placeholder="Prénom"></div>
+                                <i @click="removeListRaw('guestPlayers', config.guestPlayers.indexOf(p))" class="bi bi-x text-danger cursor-pointer ms-1"></i>
+                            </div>
+                        </transition-group>
+                        <button @click="addConfigPlayer('guest')" class="btn btn-sm w-100 mt-2 btn-outline-secondary opacity-50 py-0" style="font-size:0.7rem">+ Joueur</button>
+                    </div>
+                    <div class="mt-2 pt-2 border-top border-secondary flex-shrink-0">
+                        <div v-for="(s, i) in config.guestStaff" :key="s.id" class="player-row-config py-1" :class="s.isPresent ? 'present' : 'absent'">
+                            <div style="width:5%" class="d-flex justify-content-center">
+                                <div class="form-check form-switch ps-0"><input class="form-check-input ms-0" type="checkbox" v-model="s.isPresent"></div>
+                            </div>
+                            <div style="width:15%"><input v-model="s.role" class="form-control form-control-sm form-control-dark text-center px-0 fw-bold" placeholder="Rôle"></div>
+                            <div style="width:40%"><input v-model="s.lastname" @input="formatLastname(s)" class="form-control form-control-sm form-control-dark" placeholder="NOM"></div>
+                            <div style="width:35%"><input v-model="s.firstname" @input="formatFirstname(s)" class="form-control form-control-sm form-control-dark" placeholder="Prénom"></div>
+                            <i @click="removeListRaw('guestStaff', i)" class="bi bi-x text-danger cursor-pointer ms-1 opacity-50 hover-opacity-100"></i>
+                        </div>
+                        <button @click="addConfigStaff('guest')" class="btn btn-sm w-100 mt-1 btn-outline-secondary opacity-50 py-0" style="font-size:0.7rem">+ Staff</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div v-else-if="matchState === 'live'" class="app-container mode-live">
+        <div class="db-status-live" :class="dbStatusClass">{{ dbStatusText }}</div>
+
+        <div class="scoreboard-panel">
+            <button @click="toggleEditMode" class="settings-btn-pos" :class="{active: isEditMode}"><i class="bi bi-pencil-fill"></i></button>
+            <button @click="openNoteModal" class="btn-note-pos" title="Ajouter une note rapide">
+                <i class="bi bi-chat-text-fill"></i>
+            </button>
+
+            <button @click="toggleEditMode" class="settings-btn-pos" :class="{active: isEditMode}"><i class="bi bi-pencil-fill"></i></button>
+            <div class="sb-team">
+                <div v-if="!isEditMode" class="team-name-live">{{ matchData.homeName }}</div>
+                <input v-if="isEditMode" type="number" v-model.number="matchData.homeScore" class="input-score-edit no-spinners">
+                <div v-else class="score-big">{{ matchData.homeScore }}</div>
+                <div v-if="isEditMode" class="d-flex gap-2"><button class="btn-mini sub" @click="teams.home.timeouts = Math.max(0, teams.home.timeouts-1)">-</button><span class="text-white fw-bold">TME {{teams.home.timeouts}}</span><button class="btn-mini add" @click="teams.home.timeouts++">+</button></div>
+                <button v-else @click="triggerTimeout('home')" :disabled="!canTakeTimeout('home')" class="btn btn-tme">TME ({{teams.home.timeouts}}/3)</button>
+                <div v-if="isNoteModalOpen" class="modal-overlay action-modal">
+        <div class="glass-panel p-4" style="width: 500px; max-width:95vw;">
+            <div class="d-flex justify-content-between align-items-center mb-3">
+                <h5 class="m-0 text-white"><i class="bi bi-pencil-square me-2"></i>AJOUTER UNE NOTE <span class="text-muted small">({{ formattedTimeUp }})</span></h5>
+                <button @click="closeNoteModal" class="btn-close btn-close-white"></button>
+            </div>
+
+            <div class="note-type-group">
+                <button @click="noteType = 'general'" class="note-type-btn" :class="{'active-gen': noteType === 'general'}">
+                    Observation
+                </button>
+                
+                <button 
+                    @click="noteType = 'disciplinary'" 
+                    class="note-type-btn" 
+                    :class="{'active-disc': noteType === 'disciplinary'}"
+                    :disabled="playersWithSeriousSanctions.length === 0"
+                    :title="playersWithSeriousSanctions.length === 0 ? 'Aucun carton Rouge ou Bleu distribué' : ''">
+                    Sanction / Discipline
+                    <span v-if="playersWithSeriousSanctions.length === 0" class="ms-1" style="font-size:0.7em">🚫</span>
+                </button>
+            </div>
+
+            <div v-if="noteType === 'disciplinary'" class="mb-3">
+                <label class="form-label-sm text-white">Joueur concerné (Optionnel)</label>
+                <select v-model="noteTargetId" class="form-select form-select-dark">
+                    <option :value="null">-- Aucun joueur spécifique --</option>
+                    <optgroup :label="matchData.homeName">
+                        <option v-for="p in teams.home.players" :value="p.id">#{{p.number}} {{p.lastname}}</option>
+                        <option v-for="s in teams.home.staff" :value="s.id">Staff: {{s.lastname}}</option>
+                    </optgroup>
+                    <optgroup :label="matchData.guestName">
+                        <option v-for="p in teams.guest.players" :value="p.id">#{{p.number}} {{p.lastname}}</option>
+                        <option v-for="s in teams.guest.staff" :value="s.id">Staff: {{s.lastname}}</option>
+                    </optgroup>
+                </select>
+            </div>
+
+            <div class="mb-3">
+                <label class="form-label-sm text-white">Commentaire</label>
+                <textarea v-model="noteText" class="form-control form-control-dark" rows="4" placeholder="Écrivez ici... Le chrono sera ajouté automatiquement." ref="noteInputRef"></textarea>
+            </div>
+
+            <div class="d-flex justify-content-end gap-2">
+                <button @click="closeNoteModal" class="btn btn-outline-light">Annuler</button>
+                <button @click="saveNote" class="btn fw-bold px-4" 
+                        :class="noteType === 'general' ? 'btn-info' : 'btn-danger'">
+                    ENREGISTRER
+                </button>
+            </div>
+        </div>
+    </div>
+            
+            </div>
+            <div class="sb-center">
+                <div class="timer-badge" @click="isEditMode && cyclePeriod()">{{ periodName }}</div>
+                
+                <div v-if="isEditMode" @click="openTimerModal" class="cursor-pointer" style="border: 2px dashed var(--edit-warning); border-radius: 10px; padding: 5px 15px;">
+                    <div class="digital-clock-main" style="font-size: 4rem;">{{ formattedTimeUp }}</div>
+                    <div class="text-warning small text-center text-uppercase">Modifier Temps</div>
+                </div>
+                
+                <div v-else class="text-center">
+                    <div class="digital-clock-main">{{ formattedTimeUp }}</div>
+                    <div class="digital-clock-sub text-center">Restant : {{ formattedTimeDown }}</div>
+                </div>
+                
+                <template v-if="!isEditMode">
+                    <button v-if="timer.seconds >= periodLimitSec && !isPeriodEnded" @click="startBreak" class="btn-start-break">
+                        <i class="bi bi-cup-hot-fill"></i> DÉMARRER LA PAUSE
+                    </button>
+                    <button v-else-if="timer.seconds >= periodLimitSec && !isPeriodEnded && timer.period > matchInfo.options.periods" @click="endMatch" class="btn-end-match">
+                        <i class="bi bi-flag-fill"></i> TERMINER LE MATCH
+                    </button>
+                    <button v-else @click="toggleTimer" class="btn-play-lg" :class="timer.running ? 'running' : 'stopped'">
+                        <i :class="timer.running ? 'bi bi-pause-fill' : 'bi bi-play-fill'"></i>
+                    </button>
+                </template>
+                <template v-else>
+                    <div class="mt-2 d-flex justify-content-center">
+                        <button @click="toggleTimer" class="btn-play-lg stopped" title="Relancer et quitter le mode édition">
+                            <i class="bi bi-play-fill"></i>
+                        </button>
+                    </div>
+                    <div class="text-warning small text-center mt-1" style="font-size:0.7rem">Relancer pour quitter l'édition</div>
+                </template>
+            </div>
+            <div class="sb-team">
+                <div v-if="!isEditMode" class="team-name-live">{{ matchData.guestName }}</div>
+                <input v-if="isEditMode" type="number" v-model.number="matchData.guestScore" class="input-score-edit no-spinners">
+                <div v-else class="score-big">{{ matchData.guestScore }}</div>
+                <div v-if="isEditMode" class="d-flex gap-2"><button class="btn-mini sub" @click="teams.guest.timeouts = Math.max(0, teams.guest.timeouts-1)">-</button><span class="text-white fw-bold">TME {{teams.guest.timeouts}}</span><button class="btn-mini add" @click="teams.guest.timeouts++">+</button></div>
+                <button v-else @click="triggerTimeout('guest')" :disabled="!canTakeTimeout('guest')" class="btn btn-tme">TME ({{teams.guest.timeouts}}/3)</button>
+            </div>
+        </div>
+
+        <div class="live-container">
+            <div class="live-col-team border-home bg-dark" style="background:rgba(0,0,0,0.1)">
+                <div class="flex-grow-1 overflow-auto custom-scroll">
+                    <div class="player-grid">
+                        <div v-for="p in sortedHomePlayers" :key="p.id" class="player-card-live" :class="{editing: isEditMode, 'is-goalie': p.isGoalie}" :style="{ borderTopColor: matchData.homeColor }" @click="!isEditMode && selectActionTarget('home', p)">
+                            <template v-if="!isEditMode">
+                                <div v-if="p.isGoalie" class="p-goalie-emoji">🛡️</div>
+                                <div v-if="p.stats && p.stats.goals" class="p-goals">⚽ {{ p.stats.goals }}</div>
+                                <div class="p-num" :style="{ color: matchData.homeColor }">{{ p.number }}</div>
+                                <div class="p-name">{{ p.lastname }}</div>
+                                <div class="p-firstname">{{ p.firstname }}</div>
+                                <div v-if="p.suspensionRemaining > 0" class="p-suspension blink">{{ formatSuspensionTime(p.suspensionRemaining) }}</div>
+                                <div class="sanction-row" v-if="p.stats && p.stats.sanctions.length">
+                                    <div v-if="p.stats.sanctions.includes('YELLOW')" class="s-badge s-yellow"></div>
+                                    <div v-for="n in p.stats.sanctions.filter(s=>s==='2min')" class="s-badge s-2min">2'</div>
+                                    <div v-if="p.stats.sanctions.includes('RED')" class="s-badge s-red"></div>
+                                    <div v-if="p.stats.sanctions.includes('BLUE')" class="s-badge s-blue"></div>
+                                </div>
+                            </template>
+                            <template v-else>
+                                <div class="d-flex flex-column gap-1">
+                                    <input v-model="p.number" class="inline-input inline-num mx-auto">
+                                    <input v-model="p.lastname" class="inline-input">
+                                    <div class="d-flex justify-content-center mt-1"><input type="checkbox" v-model="p.isGoalie"> <small class="ms-1">GB</small></div>
+                                    <div class="edit-controls"><div class="d-flex gap-1"><div @click.stop="p.stats.goals--" class="btn-mini sub">-</div><span class="fw-bold text-white">{{p.stats.goals}}</span><div @click.stop="p.stats.goals++" class="btn-mini add">+</div></div></div>
+                                    
+                                    <div class="d-flex justify-content-center gap-1 mt-1">
+                                        <div class="btn-edit-sanction bes-y" :class="{active: hasSanction(p, 'YELLOW')}" @click.stop="toggleSanction(p, 'YELLOW', 'home')">🟨</div>
+                                        <div class="btn-edit-sanction bes-2m" :class="{active: countSanction(p, '2min') > 0}" @click.stop="toggleSanction(p, '2min', 'home')">{{ countSanction(p, '2min') > 0 ? countSanction(p, '2min') : "2'" }}</div>
+                                        <div class="btn-edit-sanction bes-r" :class="{active: hasSanction(p, 'RED')}" @click.stop="toggleSanction(p, 'RED', 'home')">🟥</div>
+                                        <div class="btn-edit-sanction bes-b" :class="{active: hasSanction(p, 'BLUE')}" @click.stop="toggleSanction(p, 'BLUE', 'home')">🟦</div>
+                                    </div>
+                                </div>
+                            </template>
+                        </div>
+                        
+                        <div v-if="isEditMode" class="card-add-player" @click="addLatePlayer('home')">
+                            <i class="bi bi-plus-circle fs-1 text-muted"></i>
+                            <small class="text-muted mt-2 text-uppercase fw-bold">Ajouter</small>
+                        </div>
+                    </div>
+                </div>
+                
+                <div class="staff-grid-wrapper" v-if="teams.home.staff.length">
+                    <div class="staff-grid">
+                        <div v-for="s in teams.home.staff" :key="s.id" class="staff-card-live" :class="{editing: isEditMode}" :style="{ borderTopColor: matchData.homeColor }" @click="!isEditMode && selectActionTarget('home', s)">
+                            <template v-if="!isEditMode">
+                                <div class="staff-role" :style="{ color: matchData.homeColor }">{{ s.role }}</div><div class="staff-name">{{ s.lastname }}</div>
+                                 <div class="sanction-row" v-if="s.stats && s.stats.sanctions.length">
+                                    <div v-if="s.stats.sanctions.includes('YELLOW')" class="s-badge s-yellow"></div>
+                                    <div v-for="n in s.stats.sanctions.filter(k=>k==='2min')" class="s-badge s-2min">2'</div>
+                                    <div v-if="s.stats.sanctions.includes('RED')" class="s-badge s-red"></div>
+                                    <div v-if="s.stats.sanctions.includes('BLUE')" class="s-badge s-blue"></div>
+                                </div>
+                            </template>
+                            <template v-else>
+                                <div class="d-flex flex-column gap-1">
+                                    <input v-model="s.role" class="inline-input inline-num mx-auto">
+                                    <input v-model="s.lastname" class="inline-input">
+                                    <div class="d-flex justify-content-center gap-1 mt-1">
+                                        <div class="btn-edit-sanction bes-y" :class="{active: hasSanction(s, 'YELLOW')}" @click.stop="toggleSanction(s, 'YELLOW', 'home')">🟨</div>
+                                        <div class="btn-edit-sanction bes-2m" :class="{active: hasSanction(s, '2min')}" @click.stop="toggleSanction(s, '2min', 'home')">2'</div>
+                                        <div class="btn-edit-sanction bes-r" :class="{active: hasSanction(s, 'RED')}" @click.stop="toggleSanction(s, 'RED', 'home')">🟥</div>
+                                        <div class="btn-edit-sanction bes-b" :class="{active: hasSanction(s, 'BLUE')}" @click.stop="toggleSanction(s, 'BLUE', 'home')">🟦</div>
+                                    </div>
+                                </div>
+                            </template>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="live-col-hist">
+                <div class="col-header header-hist text-uppercase">Historique</div>
+                <div class="flex-grow-1 overflow-auto custom-scroll" style="background:rgba(0,0,0,0.3)">
+                    <ul class="log-list">
+                        <li v-for="(log, idx) in reversedLogs" :key="idx" class="log-item" :class="log.team === 'home' ? 'log-home' : 'log-guest'">
+                            <span class="fw-bold" style="color:var(--frozen-water)">{{ log.timeStr }}</span>
+                            <div class="log-content">
+                                <div class="log-action">{{ log.action }}</div>
+                                <div class="log-detail">
+                                    <span v-if="log.actorNumber" class="fw-bold me-1 font-monospace" :style="{color: log.team === 'home' ? matchData.homeColor : matchData.guestColor}">#{{ log.actorNumber }}</span>
+                                    {{ log.actorName }} {{ log.details ? ' - ' + log.details : '' }}
+                                </div>
+                            </div>
+                            <span class="fs-5 fw-bold text-white log-score-display">{{ log.score }}</span>
+                        </li>
+                    </ul>
+                </div>
+                <div class="p-3 border-top border-secondary d-flex flex-column gap-2">
+                    <button @click="undoLastAction" class="btn-undo w-100">ANNULER DERNIÈRE ACTION</button>
+                    <button v-if="timer.period >= (matchInfo.options.periods || 2) || isEditMode" @click="endMatch" class="btn-sign w-100">SIGNER & TERMINER</button>
+                </div>
+            </div>
+
+            <div class="live-col-team border-guest bg-dark" style="background:rgba(0,0,0,0.1)">
+                <div class="flex-grow-1 overflow-auto custom-scroll">
+                    <div class="player-grid">
+                        <div v-for="p in sortedGuestPlayers" :key="p.id" class="player-card-live" :class="{editing: isEditMode, 'is-goalie': p.isGoalie}" :style="{ borderTopColor: matchData.guestColor }" @click="!isEditMode && selectActionTarget('guest', p)">
+                            <template v-if="!isEditMode">
+                                <div v-if="p.isGoalie" class="p-goalie-emoji">🛡️</div>
+                                <div v-if="p.stats && p.stats.goals" class="p-goals">⚽ {{ p.stats.goals }}</div>
+                                <div class="p-num" :style="{ color: matchData.guestColor }">{{ p.number }}</div>
+                                <div class="p-name">{{ p.lastname }}</div>
+                                <div class="p-firstname">{{ p.firstname }}</div>
+                                <div v-if="p.suspensionRemaining > 0" class="p-suspension blink">{{ formatSuspensionTime(p.suspensionRemaining) }}</div>
+                                <div class="sanction-row" v-if="p.stats && p.stats.sanctions.length">
+                                    <div v-if="p.stats.sanctions.includes('YELLOW')" class="s-badge s-yellow"></div>
+                                    <div v-for="n in p.stats.sanctions.filter(s=>s==='2min')" class="s-badge s-2min">2'</div>
+                                    <div v-if="p.stats.sanctions.includes('RED')" class="s-badge s-red"></div>
+                                    <div v-if="p.stats.sanctions.includes('BLUE')" class="s-badge s-blue"></div>
+                                </div>
+                            </template>
+                            <template v-else>
+                                <div class="d-flex flex-column gap-1">
+                                    <input v-model="p.number" class="inline-input inline-num mx-auto">
+                                    <input v-model="p.lastname" class="inline-input">
+                                    <div class="d-flex justify-content-center mt-1"><input type="checkbox" v-model="p.isGoalie"> <small class="ms-1">GB</small></div>
+                                    <div class="edit-controls"><div class="d-flex gap-1"><div @click.stop="p.stats.goals--" class="btn-mini sub">-</div><span class="fw-bold text-white">{{p.stats.goals}}</span><div @click.stop="p.stats.goals++" class="btn-mini add">+</div></div></div>
+                                    <div class="d-flex justify-content-center gap-1 mt-1">
+                                        <div class="btn-edit-sanction bes-y" :class="{active: hasSanction(p, 'YELLOW')}" @click.stop="toggleSanction(p, 'YELLOW', 'guest')">🟨</div>
+                                        <div class="btn-edit-sanction bes-2m" :class="{active: countSanction(p, '2min') > 0}" @click.stop="toggleSanction(p, '2min', 'guest')">{{ countSanction(p, '2min') > 0 ? countSanction(p, '2min') : "2'" }}</div>
+                                        <div class="btn-edit-sanction bes-r" :class="{active: hasSanction(p, 'RED')}" @click.stop="toggleSanction(p, 'RED', 'guest')">🟥</div>
+                                        <div class="btn-edit-sanction bes-b" :class="{active: hasSanction(p, 'BLUE')}" @click.stop="toggleSanction(p, 'BLUE', 'guest')">🟦</div>
+                                    </div>
+                                </div>
+                            </template>
+                        </div>
+                        <div v-if="isEditMode" class="card-add-player" @click="addLatePlayer('guest')">
+                            <i class="bi bi-plus-circle fs-1 text-muted"></i>
+                            <small class="text-muted mt-2 text-uppercase fw-bold">Ajouter</small>
+                        </div>
+                    </div>
+                </div>
+                
+                <div class="staff-grid-wrapper" v-if="teams.guest.staff.length">
+                    <div class="staff-grid">
+                        <div v-for="s in teams.guest.staff" :key="s.id" class="staff-card-live" :class="{editing: isEditMode}" :style="{ borderTopColor: matchData.guestColor }" @click="!isEditMode && selectActionTarget('guest', s)">
+                             <template v-if="!isEditMode">
+                                <div class="staff-role" :style="{ color: matchData.guestColor }">{{ s.role }}</div><div class="staff-name">{{ s.lastname }}</div>
+                                <div class="sanction-row" v-if="s.stats && s.stats.sanctions.length">
+                                    <div v-if="s.stats.sanctions.includes('YELLOW')" class="s-badge s-yellow"></div>
+                                    <div v-for="n in s.stats.sanctions.filter(k=>k==='2min')" class="s-badge s-2min">2'</div>
+                                    <div v-if="s.stats.sanctions.includes('RED')" class="s-badge s-red"></div>
+                                    <div v-if="s.stats.sanctions.includes('BLUE')" class="s-badge s-blue"></div>
+                                </div>
+                            </template>
+                            <template v-else>
+                                <div class="d-flex flex-column gap-1">
+                                    <input v-model="s.role" class="inline-input inline-num mx-auto">
+                                    <input v-model="s.lastname" class="inline-input">
+                                    <div class="d-flex justify-content-center gap-1 mt-1">
+                                        <div class="btn-edit-sanction bes-y" :class="{active: hasSanction(s, 'YELLOW')}" @click.stop="toggleSanction(s, 'YELLOW', 'guest')">🟨</div>
+                                        <div class="btn-edit-sanction bes-2m" :class="{active: hasSanction(s, '2min')}" @click.stop="toggleSanction(s, '2min', 'guest')">2'</div>
+                                        <div class="btn-edit-sanction bes-r" :class="{active: hasSanction(s, 'RED')}" @click.stop="toggleSanction(s, 'RED', 'guest')">🟥</div>
+                                        <div class="btn-edit-sanction bes-b" :class="{active: hasSanction(s, 'BLUE')}" @click.stop="toggleSanction(s, 'BLUE', 'guest')">🟦</div>
+                                    </div>
+                                </div>
+                            </template>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div v-else-if="matchState === 'post-match'" class="app-container mode-config overflow-hidden">
+        <div class="container-fluid h-100 overflow-auto custom-scroll p-4">
+            
+            <div class="match-header-card">
+                <div class="d-flex justify-content-between align-items-center mb-3 border-bottom border-secondary pb-2">
+                    <div class="d-flex align-items-center gap-3">
+                        <i class="bi bi-trophy-fill text-accent fs-4"></i>
+                        <div>
+                            <div class="fw-bold text-uppercase text-white">{{ matchInfo.competition || 'Compétition' }}</div>
+                            <div class="small text-muted">{{ matchInfo.category || 'Catégorie' }}</div>
+                        </div>
+                    </div>
+                    <div class="text-center">
+                         <div class="display-3 fw-bold" style="font-family:'Teko'; line-height:0.8">
+                            <span :style="{color:matchData.homeColor}">{{ matchData.homeScore }}</span> - <span :style="{color:matchData.guestColor}">{{ matchData.guestScore }}</span>
+                         </div>
+                    </div>
+                    <div class="text-end">
+                        <div class="match-info-item justify-content-end fw-bold text-white text-uppercase" style="font-size:1.1rem; letter-spacing:1px">ID: {{ matchInfo.matchId || '---' }}</div>
+                        <div class="match-info-item justify-content-end"><i class="bi bi-geo-alt-fill"></i> {{ matchInfo.location || 'Lieu' }}</div>
+                        <div class="match-info-item justify-content-end"><i class="bi bi-calendar-event-fill"></i> {{ matchInfo.date }} - {{ matchInfo.time }}</div>
+                    </div>
+                </div>
+                <div class="d-flex justify-content-between text-muted small text-uppercase">
+                    <div><i class="bi bi-person-badge-fill me-1 text-accent"></i> Arb: {{ matchInfo.officials.arb1 }} / {{ matchInfo.officials.arb2 }}</div>
+                    <div><i class="bi bi-pencil-fill me-1 text-accent"></i> Sec: {{ matchInfo.officials.sec }} | Chr: {{ matchInfo.officials.chrono }}</div>
+                </div>
+            </div>
+    
+            <div class="row">
+                <div class="col-md-6 mb-4">
+                    <div class="p-2 fw-bold text-uppercase text-center mb-2 rounded shadow-sm" :style="{background: matchData.homeColor, color: 'white', fontSize:'1.1rem'}">
+                        {{ matchData.homeName }}
+                    </div>
+                    <table class="verify-table">
+                        <thead>
+                            <tr>
+                                <th>#</th>
+                                <th>Nom</th>
+                                <th class="text-center">Tirs (Reg)</th>
+                                <th class="text-center">Tirs (7m)</th>
+                                <th class="text-center">Arrêts (Reg)</th>
+                                <th class="text-center">Arrêts (7m)</th>
+                                <th class="text-end">Sanctions</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr v-for="p in sortedHomePlayers" :key="p.id">
+                                <td class="v-num" :style="{color:matchData.homeColor}">{{p.number}}</td>
+                                <td class="v-name">
+                                    {{p.lastname}} {{p.firstname}} <span v-if="p.isGoalie">🛡️</span>
+                                </td>
+                                
+                                <td class="v-stat text-white small">{{ computeTableStats(p, 'home').regShot }}</td>
+                                <td class="v-stat text-muted small">{{ computeTableStats(p, 'home').penShot }}</td>
+                                <td class="v-stat text-info small">{{ p.isGoalie ? computeTableStats(p, 'home').regSave : '-' }}</td>
+                                <td class="v-stat text-warning small">{{ p.isGoalie ? computeTableStats(p, 'home').penSave : '-' }}</td>
+                                
+                                <td class="v-sanctions">
+                                    <span v-if="p.stats.sanctions.includes('YELLOW')">🟨</span>
+                                    <span v-for="n in p.stats.sanctions.filter(s=>s==='2min')">✌️</span>
+                                    <span v-if="p.stats.sanctions.includes('RED')">🟥</span>
+                                    <span v-if="p.stats.sanctions.includes('BLUE')">🟦</span>
+                                </td>
+                            </tr>
+                        </tbody>
+                    </table>
+                    
+                    <div class="mt-2" v-if="teams.home.staff.length">
+                         <div class="small text-uppercase text-muted fw-bold ps-2 mb-1">Officiels</div>
+                         <table class="verify-table" style="background:rgba(255,255,255,0.02)">
+                            <tr v-for="s in teams.home.staff" :key="s.id">
+                                <td class="v-num" style="font-size:1rem">{{s.role}}</td>
+                                <td class="v-name">{{s.lastname}}</td>
+                                <td colspan="3"></td>
+                                <td class="v-sanctions">
+                                    <span v-if="s.stats.sanctions.includes('YELLOW')">🟨</span>
+                                    <span v-for="n in s.stats.sanctions.filter(s=>s==='2min')">✌️</span>
+                                    <span v-if="s.stats.sanctions.includes('RED')">🟥</span>
+                                </td>
+                            </tr>
+                         </table>
+                    </div>
+
+                    <div class="stats-summary-mini">
+                        <span>TOTAUX</span>
+                        <span class="text-white">{{ teams.home.players.reduce((a,b)=>a+b.stats.goals,0) }} / {{ teams.home.players.reduce((a,b)=>a+b.stats.shots,0) }} ({{ Math.round((teams.home.players.reduce((a,b)=>a+b.stats.goals,0)/Math.max(1,teams.home.players.reduce((a,b)=>a+b.stats.shots,0)))*100) }}%)</span>
+                        <span>Sanctions: {{statsHome.yellow + statsHome.twoMin + statsHome.red}}</span>
+                    </div>
+                </div>
+                
+                <div class="col-md-6 mb-4">
+                    <div class="p-2 fw-bold text-uppercase text-center mb-2 rounded shadow-sm" :style="{background: matchData.guestColor, color: 'white', fontSize:'1.1rem'}">
+                        {{ matchData.guestName }}
+                    </div>
+                    <table class="verify-table">
+                        <thead>
+                            <tr>
+                                <th>#</th>
+                                <th>Nom</th>
+                                <th class="text-center">Tirs (Reg)</th>
+                                <th class="text-center">Tirs (7m)</th>
+                                <th class="text-center">Arrêts (Reg)</th>
+                                <th class="text-center">Arrêts (7m)</th>
+                                <th class="text-end">Sanctions</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr v-for="p in sortedGuestPlayers" :key="p.id">
+                                <td class="v-num" :style="{color:matchData.guestColor}">{{p.number}}</td>
+                                <td class="v-name">
+                                    {{p.lastname}} {{p.firstname}} <span v-if="p.isGoalie">🛡️</span>
+                                </td>
+                                
+                                <td class="v-stat text-white small">{{ computeTableStats(p, 'guest').regShot }}</td>
+                                <td class="v-stat text-muted small">{{ computeTableStats(p, 'guest').penShot }}</td>
+                                <td class="v-stat text-info small">{{ p.isGoalie ? computeTableStats(p, 'guest').regSave : '-' }}</td>
+                                <td class="v-stat text-warning small">{{ p.isGoalie ? computeTableStats(p, 'guest').penSave : '-' }}</td>
+                                
+                                <td class="v-sanctions">
+                                    <span v-if="p.stats.sanctions.includes('YELLOW')">🟨</span>
+                                    <span v-for="n in p.stats.sanctions.filter(s=>s==='2min')">✌️</span>
+                                    <span v-if="p.stats.sanctions.includes('RED')">🟥</span>
+                                    <span v-if="p.stats.sanctions.includes('BLUE')">🟦</span>
+                                </td>
+                            </tr>
+                        </tbody>
+                    </table>
+
+                    <div class="mt-2" v-if="teams.guest.staff.length">
+                         <div class="small text-uppercase text-muted fw-bold ps-2 mb-1">Officiels</div>
+                         <table class="verify-table" style="background:rgba(255,255,255,0.02)">
+                            <tr v-for="s in teams.guest.staff" :key="s.id">
+                                <td class="v-num" style="font-size:1rem">{{s.role}}</td>
+                                <td class="v-name">{{s.lastname}}</td>
+                                <td colspan="3"></td>
+                                <td class="v-sanctions">
+                                    <span v-if="s.stats.sanctions.includes('YELLOW')">🟨</span>
+                                    <span v-for="n in s.stats.sanctions.filter(s=>s==='2min')">✌️</span>
+                                    <span v-if="s.stats.sanctions.includes('RED')">🟥</span>
+                                </td>
+                            </tr>
+                         </table>
+                    </div>
+
+                    <div class="stats-summary-mini">
+                        <span>TOTAUX</span>
+                        <span class="text-white">{{ teams.guest.players.reduce((a,b)=>a+b.stats.goals,0) }} / {{ teams.guest.players.reduce((a,b)=>a+b.stats.shots,0) }} ({{ Math.round((teams.guest.players.reduce((a,b)=>a+b.stats.goals,0)/Math.max(1,teams.guest.players.reduce((a,b)=>a+b.stats.shots,0)))*100) }}%)</span>
+                        <span>Sanctions: {{statsGuest.yellow + statsGuest.twoMin + statsGuest.red}}</span>
+                    </div>
+                </div>
+            </div>
+            <div class="mt-4 mb-4">
+                <h5 class="text-uppercase text-muted ps-2 mb-3 border-bottom border-secondary pb-2">
+                    <i class="bi bi-chat-left-dots-fill me-2"></i> Rapports de match
+                </h5>
+                
+                <div class="glass-panel p-3 mb-3">
+                    <label class="form-label-sm">Observations générales (Facultatif)</label>
+                    <textarea v-model="matchInfo.reports.general" class="form-control form-control-dark" rows="2" placeholder="RAS, blessures, incidents techniques..."></textarea>
+                </div>
+
+                <div v-if="playersWithSeriousSanctions.length > 0">
+                    <div v-for="p in playersWithSeriousSanctions" :key="p.id" class="glass-panel p-3 mb-2 border-danger" style="border-left: 5px solid #dc3545 !important;">
+                        <label class="form-label-sm text-danger fw-bold text-uppercase">
+                            Rapport obligatoire : #{{p.number || p.role}} {{p.lastname}} 
+                            ({{ p.stats.sanctions.includes('BLUE') ? 'Carton Bleu' : 'Carton Rouge' }})
+                        </label>
+                        <textarea v-model="matchInfo.reports.disciplinary[p.id]" class="form-control form-control-dark" rows="3" placeholder="Expliquez brièvement les faits. Pensez à inscrire le numéro de la règle IHF !"></textarea>
+                    </div>
+                </div>
+            </div>
+            <div class="mt-5 mb-5">
+                <h5 class="text-uppercase text-muted ps-2 mb-3 border-bottom border-secondary pb-2"><i class="bi bi-pen-fill me-2"></i> Signatures des Officiels</h5>
+                <div v-if="!isReportComplete" class="alert alert-warning py-2 small mb-3"><i class="bi bi-exclamation-triangle-fill me-1"></i> Signatures verrouillées : rapport disciplinaire manquant pour {{ missingReportNames.join(', ') }}.</div>
+                <div class="player-grid" style="padding:0">
+                    <div class="official-card-sig":style="{ opacity: isReportComplete ? 1 : 0.2, pointerEvents: isReportComplete ? 'all' : 'none' }" @mousedown="startDrawing($event, 'arb1')" @touchstart.prevent="startDrawing($event, 'arb1')" @mousemove="draw($event)" @touchmove.prevent="draw($event)" @mouseup="stopDrawing" @touchend="stopDrawing" @mouseleave="stopDrawing">
+                        <div class="ocs-role">ARBITRE 1</div>
+                        <div class="ocs-name">{{ matchInfo.officials.arb1 || '...' }}</div>
+                        <div class="ocs-canvas-area"><canvas ref="canvas_arb1" class="sig-canvas"></canvas><button v-if="matchInfo.signatures?.arb1" @mousedown.stop="clearSignature('arb1')" @touchstart.stop="clearSignature('arb1')" class="ocs-clear-btn"><i class="bi bi-trash"></i></button></div>
+                        <div class="ocs-sig-label">Signature</div>
+                    </div>
+                    <div class="official-card-sig":style="{ opacity: isReportComplete ? 1 : 0.2, pointerEvents: isReportComplete ? 'all' : 'none' }" @mousedown="startDrawing($event, 'arb2')" @touchstart.prevent="startDrawing($event, 'arb2')" @mousemove="draw($event)" @touchmove.prevent="draw($event)" @mouseup="stopDrawing" @touchend="stopDrawing" @mouseleave="stopDrawing">
+                        <div class="ocs-role">ARBITRE 2</div>
+                        <div class="ocs-name">{{ matchInfo.officials.arb2 || '...' }}</div>
+                        <div class="ocs-canvas-area"><canvas ref="canvas_arb2" class="sig-canvas"></canvas><button v-if="matchInfo.signatures?.arb2" @mousedown.stop="clearSignature('arb2')" @touchstart.stop="clearSignature('arb2')" class="ocs-clear-btn"><i class="bi bi-trash"></i></button></div>
+                        <div class="ocs-sig-label">Signature</div>
+                    </div>
+                    <div class="official-card-sig":style="{ opacity: isReportComplete ? 1 : 0.2, pointerEvents: isReportComplete ? 'all' : 'none' }" @mousedown="startDrawing($event, 'sec')" @touchstart.prevent="startDrawing($event, 'sec')" @mousemove="draw($event)" @touchmove.prevent="draw($event)" @mouseup="stopDrawing" @touchend="stopDrawing" @mouseleave="stopDrawing">
+                        <div class="ocs-role">SECRÉTAIRE</div>
+                        <div class="ocs-name">{{ matchInfo.officials.sec || '...' }}</div>
+                        <div class="ocs-canvas-area"><canvas ref="canvas_sec" class="sig-canvas"></canvas><button v-if="matchInfo.signatures?.sec" @mousedown.stop="clearSignature('sec')" @touchstart.stop="clearSignature('sec')" class="ocs-clear-btn"><i class="bi bi-trash"></i></button></div>
+                        <div class="ocs-sig-label">Signature</div>
+                    </div>
+                    <div class="official-card-sig":style="{ opacity: isReportComplete ? 1 : 0.2, pointerEvents: isReportComplete ? 'all' : 'none' }" @mousedown="startDrawing($event, 'chrono')" @touchstart.prevent="startDrawing($event, 'chrono')" @mousemove="draw($event)" @touchmove.prevent="draw($event)" @mouseup="stopDrawing" @touchend="stopDrawing" @mouseleave="stopDrawing">
+                        <div class="ocs-role">CHRONOMÉTREUR</div>
+                        <div class="ocs-name">{{ matchInfo.officials.chrono || '...' }}</div>
+                        <div class="ocs-canvas-area"><canvas ref="canvas_chrono" class="sig-canvas"></canvas><button v-if="matchInfo.signatures?.chrono" @mousedown.stop="clearSignature('chrono')" @touchstart.stop="clearSignature('chrono')" class="ocs-clear-btn"><i class="bi bi-trash"></i></button></div>
+                        <div class="ocs-sig-label">Signature</div>
+                    </div>
+                </div>
+            </div>
+            
+            <div class="d-flex justify-content-center gap-3 mt-5 mb-5 pb-5">
+                <button @click="matchState = 'live'" class="btn btn-lg btn-outline-info px-4 shadow">
+                    <i class="bi bi-arrow-left-circle-fill me-2"></i> Retour
+                </button>
+
+                <button @click="generatePDFReport" class="btn btn-lg btn-primary px-5 shadow">
+                    <i class="bi bi-file-earmark-pdf-fill me-2"></i> Exporter PDF
+                </button>
+                
+                <button @click="fullReset" class="btn btn-lg btn-outline-secondary px-5">
+                    Nouvelle Rencontre
+                </button>
+            </div>
+        </div>
+    </div>
+
+<div v-if="redCardModal.isOpen" class="modal-overlay action-modal" style="z-index: 3500;">
+        <div class="glass-panel p-4 text-center position-relative" style="width: 450px; max-width: 95vw; border-top: 5px solid #dc3545;">
+            <button @click="redCardModal.isOpen = false" class="btn-close btn-close-white position-absolute top-0 end-0 m-3"></button>
+            <h4 class="text-danger fw-bold mb-3"><i class="bi bi-file-fill"></i> CARTON ROUGE</h4>
+            
+            <p class="text-white mb-4">
+                Vous ajoutez un carton rouge manuel à <br>
+                <strong class="fs-5 text-accent">#{{ redCardModal.player?.number || redCardModal.player?.role }} {{ redCardModal.player?.lastname }}</strong>.
+                <br><br>
+                Souhaitez-vous également lui appliquer la pénalité réglementaire de <strong>2 minutes</strong> ?
+            </p>
+            
+            <div class="d-flex justify-content-center gap-3">
+                <button @click="resolveRedCard(false)" class="btn btn-outline-light px-3 py-2">
+                    Non, juste le rouge
+                </button>
+                <button @click="resolveRedCard(true)" class="btn btn-danger fw-bold px-4 py-2 shadow">
+                    Oui, Rouge + 2 min
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <div v-if="isTimeoutModalOpen" class="modal-overlay action-modal">
+        <div class="glass-panel p-5 text-center position-relative" style="width: 700px; max-width: 95vw;">
+            <button @click="cancelTimeout" class="btn-close-modal"><i class="bi bi-x-lg"></i></button>
+
+            <h2 class="text-uppercase fw-bold mb-0 text-white">TEMPS MORT</h2>
+            <h3 class="text-accent text-uppercase mb-4">{{ currentTimeoutTeam === 'home' ? matchData.homeName : matchData.guestName }}</h3>
+            
+            <div class="timeout-timer-big">{{ timeoutCount }}</div>
+            
+            <div class="glass-panel p-3 mb-4 text-start">
+                <h6 class="text-uppercase text-muted border-bottom border-secondary pb-2 mb-2">Récapitulatif Sanctions</h6>
+                <div class="row">
+                    <div class="col-6 border-end border-secondary">
+                        <div class="text-center text-accent fw-bold mb-2">{{ matchData.homeName }}</div>
+                        <div v-for="p in sanctionedHome" :key="p.id" class="sanction-summary-row">
+                            <span class="ssr-name">#{{p.number||p.role}} {{p.lastname}}</span>
+                            <div class="d-flex gap-1">
+                                <span v-if="p.stats.sanctions.includes('YELLOW')">🟨</span>
+                                <span v-for="n in p.stats.sanctions.filter(s=>s==='2min')" class="badge bg-secondary py-1 px-1" style="font-size:0.7rem">2'</span>
+                                <span v-if="p.stats.sanctions.includes('RED')">🟥</span>
+                            </div>
+                        </div>
+                        <div v-if="sanctionedHome.length===0" class="text-muted small text-center fst-italic">Aucune sanction</div>
+                    </div>
+                    <div class="col-6">
+                        <div class="text-center fw-bold mb-2" style="color:var(--frozen-water)">{{ matchData.guestName }}</div>
+                        <div v-for="p in sanctionedGuest" :key="p.id" class="sanction-summary-row">
+                            <span class="ssr-name">#{{p.number||p.role}} {{p.lastname}}</span>
+                            <div class="d-flex gap-1">
+                                <span v-if="p.stats.sanctions.includes('YELLOW')">🟨</span>
+                                <span v-for="n in p.stats.sanctions.filter(s=>s==='2min')" class="badge bg-secondary py-1 px-1" style="font-size:0.7rem">2'</span>
+                                <span v-if="p.stats.sanctions.includes('RED')">🟥</span>
+                            </div>
+                        </div>
+                        <div v-if="sanctionedGuest.length===0" class="text-muted small text-center fst-italic">Aucune sanction</div>
+                    </div>
+                </div>
+            </div>
+
+            <button @click="closeTimeoutModal" class="btn btn-lg btn-outline-light w-100">Fin du Temps Mort</button>
+        </div>
+    </div>
+
+    <div v-if="isTimerModalOpen" class="modal-overlay action-modal">
+        <div class="glass-panel p-4" style="width: 500px;">
+            <h3 class="text-center text-uppercase mb-4 fw-bold text-accent">Ajuster le Chrono</h3>
+            <div class="timer-modal-inputs">
+                <div class="timer-modal-col">
+                    <h6>Temps Écoulé</h6>
+                    <div class="timer-input-group">
+                        <input type="number" v-model="timerModal.elapsed.min" @input="updateTimerFromElapsed" class="timer-input no-spinners">
+                        <span>:</span>
+                        <input type="number" v-model="timerModal.elapsed.sec" @input="updateTimerFromElapsed" class="timer-input no-spinners">
+                    </div>
+                </div>
+                <div class="d-flex align-items-center text-muted"><i class="bi bi-arrow-left-right fs-2"></i></div>
+                <div class="timer-modal-col">
+                    <h6>Temps Restant</h6>
+                    <div class="timer-input-group">
+                        <input type="number" v-model="timerModal.remaining.min" @input="updateTimerFromRemaining" class="timer-input no-spinners">
+                        <span>:</span>
+                        <input type="number" v-model="timerModal.remaining.sec" @input="updateTimerFromRemaining" class="timer-input no-spinners">
+                    </div>
+                </div>
+            </div>
+            <div class="d-flex justify-content-between mt-4">
+                <button @click="isTimerModalOpen = false" class="btn btn-outline-light">Annuler</button>
+                <button @click="saveTimer" class="btn btn-success fw-bold px-4">Valider</button>
+            </div>
+        </div>
+    </div>
+
+    <div v-if="pendingAction.target" class="modal-overlay action-modal">
+        <div class="glass-panel p-4 position-relative action-modal-wrapper">
+            <button @click="cancelSelection" class="btn-close btn-close-white position-absolute top-0 end-0 m-3"></button>
+            
+            <div class="player-head-modal">
+                <div class="phm-num" :style="{color: pendingAction.teamKey === 'home' ? matchData.homeColor : matchData.guestColor}">
+                    {{ pendingAction.target.number || pendingAction.target.role }}
+                </div>
+                <div class="phm-name text-white">{{ pendingAction.target.lastname }}</div>
+            </div>
+
+            <div class="action-grid">
+                <template v-if="pendingAction.target.isGoalie">
+                    <div class="action-row" style="height: 90px;">
+                        <button @click="processAction('SAVE')" class="btn-action-xl btn-save-xl w-100">
+                            🧱 ARRÊT
+                        </button>
+                    </div>
+
+                    <div class="action-row" style="height: 90px;">
+                        <button @click="processAction('CONCEDED')" class="btn-action-xl btn-conceded-xl w-100">
+                            🥅 BUT ENCAISSÉ
+                        </button>
+                    </div>
+
+                    <div class="action-row" style="height: 70px;">
+                         <button @click="processAction('7M_SAVE')" class="btn-action-md btn-save-7m w-50">
+                            🧱 7m ARRÊT
+                        </button>
+                        <button @click="processAction('7M_CONCEDED')" class="btn-action-md btn-conceded-7m w-50">
+                            ⚽ BUT SUR 7m
+                        </button>
+                    </div>
+
+                    <div class="action-row" style="height: 70px;">
+                        <button @click="processAction('GOAL')" class="btn-action-xl btn-goal-xl w-100" style="font-size:1.8rem">
+                            ⚽ BUT MARQUÉ
+                        </button>
+                    </div>
+                </template>
+                
+                <template v-else>
+                    <div class="action-row" style="height: 100px;">
+                        <button @click="processAction('GOAL')" class="btn-action-xl btn-goal-xl w-100">
+                            ⚽ BUT
+                        </button>
+                    </div>
+                    <div class="action-row" style="height: 100px;">
+                        <button @click="processAction('MISS')" class="btn-action-xl btn-miss-xl w-100">
+                            🥅 TIR RATÉ
+                        </button>
+                    </div>
+
+                    <div class="action-row" style="height: 60px;">
+                        <button @click="processAction('7M_GOAL')" class="btn-action-md btn-7m-goal">
+                            7m ⚽
+                        </button>
+                        <button @click="processAction('7M_MISS')" class="btn-action-md btn-7m-miss">
+                            7m 🥅
+                        </button>
+                    </div>
+                </template>
+
+                <div class="action-row" style="height: 50px;">
+                    <button @click="processAction('YELLOW')" class="btn-sanction btn-s-yellow">
+                        🟨
+                    </button>
+                    <button @click="processAction('2MIN')" class="btn-sanction btn-s-2min">
+                        ✌️
+                    </button>
+                    <button @click="processAction('RED')" class="btn-sanction btn-s-red">
+                        🟥
+                    </button>
+                    <button @click="processAction('BLUE')" class="btn-sanction btn-s-blue">
+                        🟦
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div v-if="secondarySelection.isOpen" class="modal-overlay action-modal">
+        <div class="glass-panel p-4 position-relative secondary-modal-wrapper">
+             <button @click="cancelSelection" class="btn-close btn-close-white position-absolute top-0 end-0 m-3"></button>
+            <h3 class="text-center text-uppercase mb-4 fw-bold text-accent">{{ secondarySelection.title }}</h3>
+            <div class="row g-3 mb-4 justify-content-center" style="max-height: 50vh; overflow-y: auto;">
+                 <div v-for="p in secondarySelection.list" :key="p.id" class="col-3">
+                     <button @click="assignSecondaryTarget(p)" class="btn w-100 py-3 d-flex flex-column align-items-center rounded-3" style="border:1px solid var(--frozen-water); color:var(--pale-sky)">
+                         <span class="fs-2 fw-bold font-monospace">{{ p.number }}</span>
+                         <small class="text-muted text-truncate w-100">{{p.lastname}}</small>
+                     </button>
+                 </div>
+            </div>
+            <button @click="assignSecondaryTarget(null)" class="btn btn-secondary w-100 py-3 fs-5">
+                {{ secondarySelection.nullOptionText }}
+            </button>
+        </div>
+    </div>
+
+    <div v-if="isCreatorOpen" class="modal-overlay p-3">
+        <div class="glass-panel d-flex flex-column h-100 w-100" style="max-width:900px; max-height:90vh">
+            
+            <div class="p-3 border-bottom d-flex justify-content-between align-items-center bg-black bg-opacity-25">
+                <h5 class="m-0 text-accent fw-bold">GESTION D'ÉQUIPE</h5>
+                <button @click="closeCreator" class="btn-close btn-close-white"></button>
+            </div>
+
+            <div class="p-3 overflow-auto flex-grow-1">
+                
+                <div class="alert py-1 mb-3 text-center fw-bold text-uppercase border-0 text-white" 
+                     :style="{background: editingTeamId ? 'var(--edit-warning)' : 'var(--fresh-sky)', color: editingTeamId ? 'black' : 'white !important'}"
+                     style="font-size: 0.8rem;">
+                    <i :class="editingTeamId ? 'bi bi-pencil-fill' : 'bi bi-plus-circle-fill'"></i> 
+                    {{ editingTeamId ? 'Mode Édition : Vous modifiez une équipe existante' : 'Mode Création : Nouvelle équipe' }}
+                </div>
+
+                <div class="row g-2 mb-4 align-items-end">
+                    <div class="col-md-2">
+                        <label class="form-label-sm">Saison</label>
+                        <select v-model="teamCreator.season" @change="onSeasonOrClubChange" class="form-select form-select-dark form-select-sm">
+                            <option value="2025-2026">2025-2026</option>
+                            <option value="2024-2025">2024-2025</option>
+                        </select>
+                    </div>
+                    
+                    <div class="col-md-3">
+                        <label class="form-label-sm">Club</label>
+                        <select v-model="selectedClubInCreator" @change="onCreatorClubChange" class="form-select form-select-dark form-select-sm">
+                            <option value="">Choisir...</option>
+                            <option v-for="c in availableClubsForCreator" :value="c">{{c}}</option>
+                            <option value="OTHER">+ Nouveau Club</option>
+                        </select>
+                        <input v-if="isNewClubMode" v-model="teamCreator.clubName" class="form-control form-control-dark form-control-sm mt-1" placeholder="Nom du Club">
+                    </div>
+
+                    <div class="col-md-5">
+                        <label class="form-label-sm">Équipe</label>
+                        
+                        <div v-if="selectedClubInCreator && !isNewClubMode" class="d-flex gap-2">
+                            <select v-model="selectedTeamDropdown" @change="onTeamDropdownChange" class="form-select form-select-dark form-select-sm" 
+                                    :class="editingTeamId ? 'border-warning text-warning' : ''">
+                                <option value="" disabled>Sélectionner...</option>
+                                <option value="NEW_TEAM" class="fw-bold text-white">+ AJOUTER UNE ÉQUIPE</option>
+                                <option disabled>──────────</option>
+                                <option v-for="t in teamsForCurrentClub" :key="t.firestoreId || t.id" :value="t.firestoreId || t.id">
+                                    {{ t.name }}
+                                </option>
+                            </select>
+                        </div>
+
+                        <div v-if="selectedTeamDropdown === 'NEW_TEAM' || isNewClubMode || !selectedClubInCreator">
+                            <input v-model="teamCreator.name" class="form-control form-control-dark form-control-sm mt-1" placeholder="Nom (ex: U18 M1)" :disabled="!selectedClubInCreator">
+                        </div>
+                    </div>
+
+                    <div class="col-md-2">
+                        <label class="form-label-sm">Couleur</label>
+                        <input type="color" v-model="teamCreator.color" class="form-control form-control-color w-100 p-1" style="height:31px">
+                    </div>
+                </div>
+
+                <div class="row">
+                    <div class="col-md-7 border-end border-secondary">
+                        <div class="d-flex justify-content-between align-items-center mb-2">
+                            <h6 class="m-0 text-white">Effectif ({{ teamCreator.players.length }})</h6>
+                            <button @click="addCreatorRow('players')" class="btn btn-sm btn-outline-success py-0" style="font-size:0.8rem">+ Joueur</button>
+                        </div>
+                        <div v-for="(p,i) in teamCreator.players" :key="i" class="d-flex gap-1 mb-1 align-items-center">
+                            <span class="gb-emoji-config me-1" :class="{active: p.isGoalie}" @click="p.isGoalie = !p.isGoalie" title="Gardien ?">🛡️</span>
+                            <input v-model="p.number" class="form-control form-control-dark form-control-sm text-center fw-bold" style="width:45px" placeholder="#">
+                            <input v-model="p.lastname" @input="formatLastname(p)" class="form-control form-control-dark form-control-sm" style="flex:1" placeholder="NOM">
+                            <input v-model="p.firstname" @input="formatFirstname(p)" class="form-control form-control-dark form-control-sm" style="flex:1" placeholder="Prénom">
+                            <button @click="removeCreatorRow('players',i)" class="btn btn-sm btn-danger py-0 px-2"><i class="bi bi-x"></i></button>
+                        </div>
+                    </div>
+
+                    <div class="col-md-5 ps-3">
+                        <div class="d-flex justify-content-between align-items-center mb-2">
+                            <h6 class="m-0 text-white">Staff ({{ teamCreator.staff.length }})</h6>
+                            <button @click="addCreatorRow('staff')" class="btn btn-sm btn-outline-success py-0" style="font-size:0.8rem">+ Staff</button>
+                        </div>
+                        <div v-for="(s,i) in teamCreator.staff" :key="i" class="d-flex gap-1 mb-1 align-items-center">
+                            <input v-model="s.role" class="form-control form-control-dark form-control-sm text-center fw-bold" style="width:45px" placeholder="Rôle">
+                            <input v-model="s.lastname" @input="formatLastname(s)" class="form-control form-control-dark form-control-sm" style="flex:1" placeholder="NOM">
+                            <input v-model="s.firstname" @input="formatFirstname(s)" class="form-control form-control-dark form-control-sm" style="flex:1" placeholder="Prénom">
+                            <button @click="removeCreatorRow('staff',i)" class="btn btn-sm btn-danger py-0 px-2"><i class="bi bi-x"></i></button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            
+            <div class="p-3 border-top d-flex justify-content-between bg-black bg-opacity-25">
+                <span></span>
+                
+                <button @click="saveCreatorToDB" class="btn fw-bold px-4 shadow" 
+                        :class="editingTeamId ? 'btn-warning' : 'btn-success'">
+                    <i :class="editingTeamId ? 'bi bi-arrow-repeat' : 'bi bi-check-lg'"></i>
+                    {{ editingTeamId ? 'METTRE À JOUR' : 'ENREGISTRER ÉQUIPE' }}
+                </button>
+            </div>
+        </div>
+    </div>
+    <div v-if="isSelectorOpen" class="modal-overlay p-3"><div class="glass-panel w-100" style="max-width:500px"><div class="p-3"><div class="d-flex justify-content-between mb-3"><h5 class="text-accent">Charger une équipe</h5><button @click="openCreator" class="btn btn-sm btn-db-create">+ Créer</button></div><select v-model="selectorFilters.season" class="form-select form-select-dark mb-2"><option value="">Saison...</option><option v-for="s in uniqueSeasons" :value="s">{{s}}</option></select><select v-model="selectorFilters.club" class="form-select form-select-dark mb-2"><option value="">Club...</option><option v-for="c in uniqueClubs" :value="c">{{c}}</option></select><div class="list-group" style="max-height:300px; overflow-y:auto"><button v-for="t in filteredTeamsForSelector" @click="confirmSelection(t)" class="list-group-item list-group-item-action bg-dark text-white d-flex justify-content-between"><span>{{t.clubName}} - {{t.name}}</span><span class="badge" :style="{background:t.color}">C</span></button></div><button @click="closeSelector" class="btn btn-outline-light w-100 mt-3">Fermer</button></div></div></div>
+
+</div>
+
+<script type="module" src="js/main.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.1/jspdf.plugin.autotable.min.js"></script>
+<script>
+// Mode hors ligne : met en cache l'application et ses bibliothèques après une première visite (HTTPS + fichier sw.js à côté de cette page)
+if ('serviceWorker' in navigator && location.protocol === 'https:') {
+    window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(() => {}));
+}
+</script>
+</body>
+</html>
