@@ -3,9 +3,44 @@ import { ref, watch, initializeApp, getFirestore, initializeFirestore, persisten
 import { withTimeout } from './utils.js';
 import { firebaseConfig } from './config/firebase-config.js';
 
-export function useSync(ctx) {
-            const { breakSeconds, config, dbStatusClass, dbStatusText, hasSavedData, isInBreak, isPeriodEnded, logs, matchData, matchInfo, matchState, rt, showNotification, syncCategorySelect, syncCompetitionSelect, teams, timer } = ctx;
-            const setOnlineStatus = (isOnline) => {
+export function createSyncState(appCtx) {
+    const { config, isInBreak, isPeriodEnded, logs, matchData, matchInfo, matchState, rt, teams, timer } = appCtx;
+            window.addEventListener('online', () => checkInternetConnection(appCtx));
+
+            window.addEventListener('offline', () => setOnlineStatus(appCtx, false));
+
+
+            try {
+                const app = initializeApp(firebaseConfig);
+                try {
+                    // Cache local : les écritures faites hors ligne sont conservées et envoyées au retour du réseau
+                    rt.db = initializeFirestore(app, { localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }) });
+                } catch (e) {
+                    console.warn('Cache hors ligne Firestore indisponible', e);
+                    rt.db = getFirestore(app);
+                }
+                checkInternetConnection(appCtx);
+                setInterval(((...a) => checkInternetConnection(appCtx, ...a)), 5000);
+            } catch (e) {
+                console.log("Mode Hors Ligne forcé");
+                setOnlineStatus(appCtx, false);
+            }
+
+
+            const restoreLabel = ref('Restaurer');
+
+
+            watch([matchData, config, teams, logs, matchInfo], ((...a) => scheduleSave(appCtx, ...a)), { deep: true });
+
+            watch(() => [timer.period, timer.running, matchState.value, isPeriodEnded.value, isInBreak.value], ((...a) => scheduleSave(appCtx, ...a)));
+
+            watch(() => timer.seconds, (v) => { if (v % 5 === 0) scheduleSave(appCtx); });
+
+    return { restoreLabel };
+}
+
+export function setOnlineStatus(appCtx, isOnline) {
+    const { dbStatusClass, dbStatusText, matchState, rt, showNotification } = appCtx;
                 if (isOnline) {
                     if (rt.syncError) return; // une erreur d'écriture reste affichée tant qu'une écriture n'a pas réussi
                     if (dbStatusText.value !== 'ONLINE') {
@@ -20,49 +55,28 @@ export function useSync(ctx) {
                         showNotification("⚠️ COUPURE RÉSEAU DÉTECTÉE !");
                     }
                 }
-            };
+            
+}
 
-
-            // Ping léger vers l'infrastructure Google/Firestore (et non plus google.com)
-            const checkInternetConnection = async () => {
-                if (!navigator.onLine) { setOnlineStatus(false); return; }
+// Ping léger vers l'infrastructure Google/Firestore (et non plus google.com)
+export async function checkInternetConnection(appCtx) {
+                if (!navigator.onLine) { setOnlineStatus(appCtx, false); return; }
                 const controller = new AbortController();
                 const timeoutId = setTimeout(() => controller.abort(), 3000);
                 try {
                     await fetch('https://firestore.googleapis.com/?' + Date.now(), { mode: 'no-cors', cache: 'no-store', signal: controller.signal });
                     clearTimeout(timeoutId);
-                    setOnlineStatus(true);
+                    setOnlineStatus(appCtx, true);
                 } catch (error) {
                     clearTimeout(timeoutId);
-                    setOnlineStatus(false);
+                    setOnlineStatus(appCtx, false);
                 }
-            };
+            
+}
 
-
-            window.addEventListener('online', () => checkInternetConnection());
-
-            window.addEventListener('offline', () => setOnlineStatus(false));
-
-
-            try {
-                const app = initializeApp(firebaseConfig);
-                try {
-                    // Cache local : les écritures faites hors ligne sont conservées et envoyées au retour du réseau
-                    rt.db = initializeFirestore(app, { localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }) });
-                } catch (e) {
-                    console.warn('Cache hors ligne Firestore indisponible', e);
-                    rt.db = getFirestore(app);
-                }
-                checkInternetConnection();
-                setInterval(checkInternetConnection, 5000);
-            } catch (e) {
-                console.log("Mode Hors Ligne forcé");
-                setOnlineStatus(false);
-            }
-
-
-            // --- RESTAURATION (chrono, période, temps morts, exclusions, signatures...) ---
-            const refreshRestoreInfo = () => {
+// --- RESTAURATION (chrono, période, temps morts, exclusions, signatures...) ---
+export function refreshRestoreInfo(appCtx) {
+    const { hasSavedData, restoreLabel, rt } = appCtx;
                 try {
                     const raw = localStorage.getItem('fdme_v4_backup');
                     if (!raw) { hasSavedData.value = false; rt.protectBackup = false; return; }
@@ -72,10 +86,11 @@ export function useSync(ctx) {
                     restoreLabel.value = s.matchState === 'live' ? 'Reprendre le match en cours'
                         : s.matchState === 'post-match' ? 'Rouvrir le dernier match terminé' : 'Restaurer la configuration';
                 } catch (e) { hasSavedData.value = false; rt.protectBackup = false; }
-            };
+            
+}
 
-
-            const loadBackup = () => {
+export function loadBackup(appCtx) {
+    const { breakSeconds, config, isInBreak, isPeriodEnded, logs, matchData, matchInfo, matchState, rt, showNotification, syncCategorySelect, syncCompetitionSelect, teams, timer } = appCtx;
                 try {
                     const s = JSON.parse(localStorage.getItem('fdme_v4_backup'));
                     if (!s) return;
@@ -113,24 +128,24 @@ export function useSync(ctx) {
                     syncCategorySelect(); syncCompetitionSelect();
                     showNotification("Match restauré. Le chrono est en pause.", 'success');
                 } catch (e) { console.error(e); showNotification("❌ Restauration impossible"); }
-            };
+            
+}
 
-
-            const restoreLabel = ref('Restaurer');
-
-
-            const requestWakeLock = async () => {
+export async function requestWakeLock(appCtx) {
+    const { rt } = appCtx;
                 try {
                     if ('wakeLock' in navigator && !rt.wakeLock) {
                         rt.wakeLock = await navigator.wakeLock.request('screen');
                         rt.wakeLock.addEventListener('release', () => { rt.wakeLock = null; });
                     }
                 } catch (e) { /* non supporté */ }
-            };
+            
+}
 
-
-            // --- SAUVEGARDE (locale à chaque changement, cloud pendant le match ET après) ---
-            const buildSnapshot = () => ({
+// --- SAUVEGARDE (locale à chaque changement, cloud pendant le match ET après) ---
+export function buildSnapshot(appCtx) {
+    const { config, isInBreak, isPeriodEnded, logs, matchData, matchInfo, matchState, rt, teams, timer } = appCtx;
+        return ({
                 matchData, config, teams, logs: logs.value,
                 timer: { seconds: timer.seconds, period: timer.period, running: timer.running, lastTick: Date.now() },
                 flags: { isPeriodEnded: isPeriodEnded.value, isInBreak: isInBreak.value, breakEndMs: rt.breakEndMs },
@@ -139,14 +154,15 @@ export function useSync(ctx) {
                 status: matchState.value === 'post-match' ? 'signing' : 'live', // 'finished' verrouille le document (règles Firestore) : écrit seulement à la clôture
                 lastUpdate: new Date().toISOString()
             });
+}
 
-
-            const saveToDB = async (force = false) => {
+export async function saveToDB(appCtx, force = false) {
+    const { config, dbStatusClass, dbStatusText, matchInfo, matchState, rt } = appCtx;
                 if (rt.resetting) return;
                 // Tant que l'utilisateur n'a pas décidé de restaurer, on ne remplace pas une sauvegarde de match par un écran vierge
                 if (matchState.value === 'config' && rt.protectBackup) return;
 
-                const snap = JSON.parse(JSON.stringify(buildSnapshot()));
+                const snap = JSON.parse(JSON.stringify(buildSnapshot(appCtx)));
                 try { localStorage.setItem('fdme_v4_backup', JSON.stringify(snap)); }
                 catch (e) { console.warn('Sauvegarde locale impossible', e); }
 
@@ -169,21 +185,14 @@ export function useSync(ctx) {
                     dbStatusClass.value = 'bg-warning text-dark';
                 } finally {
                     rt.cloudInFlight = false;
-                    if (rt.cloudDirty) { rt.cloudDirty = false; scheduleSave(); }
+                    if (rt.cloudDirty) { rt.cloudDirty = false; scheduleSave(appCtx); }
                 }
-            };
+            
+}
 
-
-            const scheduleSave = () => {
+export function scheduleSave(appCtx) {
+    const { rt } = appCtx;
                 if (rt.saveDebounce) return;
-                rt.saveDebounce = setTimeout(() => { rt.saveDebounce = null; saveToDB(true); }, 1500);
-            };
-
-            watch([matchData, config, teams, logs, matchInfo], scheduleSave, { deep: true });
-
-            watch(() => [timer.period, timer.running, matchState.value, isPeriodEnded.value, isInBreak.value], scheduleSave);
-
-            watch(() => timer.seconds, (v) => { if (v % 5 === 0) scheduleSave(); });
-
-            return { setOnlineStatus, checkInternetConnection, refreshRestoreInfo, loadBackup, restoreLabel, requestWakeLock, buildSnapshot, saveToDB, scheduleSave };
+                rt.saveDebounce = setTimeout(() => { rt.saveDebounce = null; saveToDB(appCtx, true); }, 1500);
+            
 }

@@ -33,7 +33,7 @@ En production : héberger tout le dossier en HTTPS (GitHub Pages, Firebase Hosti
 | `firestore.rules.example` | Exemple de règles de sécurité |
 
 ## Architecture des modules
-Chaque `use-*.js` est une fonction `useXxx(ctx)` : elle reçoit le contexte partagé (`ctx` : état du cœur + fonctions des modules précédents), et retourne ses fonctions. Les variables mutables partagées (connexion, drapeaux de sauvegarde…) vivent dans l'objet `rt`. Une dépendance vers un module créé plus tard (ex. `saveToDB` appelée par le chrono) passe par un appel différé `ctx.nom(...)`.
+Chaque `use-*.js` exporte des **fonctions de premier niveau** `maFonction(ctx, ...arguments)` (une par action : `processAction`, `saveToDB`, `startBreak`…) et, si besoin, `createXxxState(ctx)` pour son état (valeurs calculées, observateurs). `ctx` est le contexte partagé : état du cœur + état des modules. Les appels entre modules sont de vrais `import` (la chaîne « qui appelle quoi » est visible, notamment pour Graphify). Les variables mutables partagées (connexion, drapeaux de sauvegarde…) vivent dans l'objet `rt`. `app.js` lie chaque fonction au contexte (`const startBreak = (...a) => fn_startBreak(ctx, ...a)`) pour les gabarits.
 
 ## Principes de conception
 - Le **journal** (`logs`) est la source de vérité : chaque ligne porte période, identifiants du tireur/gardien et `fx` (effets réversibles).
@@ -41,4 +41,4 @@ Chaque `use-*.js` est une fonction `useXxx(ctx)` : elle reçoit le contexte part
 - La sauvegarde locale suit chaque changement ; Firestore reçoit le match pendant et après la rencontre.
 
 ## Pistes suivantes
-Extraire du cœur le créateur d'équipes (`useTeamCreator`) et les notes/modales, barre d'actions fixe en saisie, presets de règles par catégorie, suivi du gardien en cage.
+Extraire du cœur le créateur d'équipes et les notes/modales (`use-team-creator.js`), barre d'actions fixe en saisie, presets de règles par catégorie, suivi du gardien en cage.

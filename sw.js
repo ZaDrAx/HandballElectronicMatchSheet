@@ -1,6 +1,6 @@
 // Service worker de la feuille de match : permet d'OUVRIR l'application sans réseau
 // après une première visite en ligne. À placer dans le même dossier que la page, servi en HTTPS.
-const CACHE = 'fdme-v5-130-0';
+const CACHE = 'fdme-v5-131-0';
 const STATIC_HOSTS = ['unpkg.com', 'cdn.jsdelivr.net', 'cdnjs.cloudflare.com', 'www.gstatic.com', 'fonts.googleapis.com', 'fonts.gstatic.com'];
 
 self.addEventListener('install', () => self.skipWaiting());

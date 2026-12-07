@@ -5,10 +5,10 @@ import { ref, reactive, computed, onMounted, watch, onUnmounted, nextTick,
 import { firebaseConfig } from './config/firebase-config.js';
 import { localDateStr, withTimeout, hexToRgb } from './utils.js';
 import { predefinedCategories, predefinedCompetitions } from './constants.js';
-import { useTimer } from './use-timer.js';
-import { useMatchActions } from './use-match-actions.js';
-import { useSignatures } from './use-signatures.js';
-import { useSync } from './use-sync.js';
+import { createTimerState, toggleTimer as fn_toggleTimer, tickSuspensions as fn_tickSuspensions, getRemainingSuspension as fn_getRemainingSuspension, formatSuspensionTime as fn_formatSuspensionTime, openTimerModal as fn_openTimerModal, updateTimerFromElapsed as fn_updateTimerFromElapsed, updateTimerFromRemaining as fn_updateTimerFromRemaining, saveTimer as fn_saveTimer, resetHalfTimeouts as fn_resetHalfTimeouts, cyclePeriod as fn_cyclePeriod, adjustTimeout as fn_adjustTimeout, canTakeTimeout as fn_canTakeTimeout, triggerTimeout as fn_triggerTimeout, cancelTimeout as fn_cancelTimeout, closeTimeoutModal as fn_closeTimeoutModal, startBreak as fn_startBreak, startNextPeriod as fn_startNextPeriod, closePeriodOverlay as fn_closePeriodOverlay, tick as fn_tick } from './use-timer.js';
+import { createMatchActionsState, resolveRedCard as fn_resolveRedCard, makeMatchId as fn_makeMatchId, addLatePlayer as fn_addLatePlayer, startMatch as fn_startMatch, getTeamYellows as fn_getTeamYellows, getStaffYellows as fn_getStaffYellows, checkRules as fn_checkRules, pushLog as fn_pushLog, sortNumeric as fn_sortNumeric, openSecondary as fn_openSecondary, processAction as fn_processAction, assignSecondaryTarget as fn_assignSecondaryTarget, assignGoalie as fn_assignGoalie, undoLastAction as fn_undoLastAction, endMatch as fn_endMatch, fullReset as fn_fullReset, toggleSanction as fn_toggleSanction } from './use-match-actions.js';
+import { createSignaturesState, getCanvasRef as fn_getCanvasRef, getPos as fn_getPos, startDrawing as fn_startDrawing, draw as fn_draw, stopDrawing as fn_stopDrawing, clearSig as fn_clearSig, redrawSig as fn_redrawSig, restoreSignatures as fn_restoreSignatures } from './use-signatures.js';
+import { createSyncState, setOnlineStatus as fn_setOnlineStatus, checkInternetConnection as fn_checkInternetConnection, refreshRestoreInfo as fn_refreshRestoreInfo, loadBackup as fn_loadBackup, requestWakeLock as fn_requestWakeLock, buildSnapshot as fn_buildSnapshot, saveToDB as fn_saveToDB, scheduleSave as fn_scheduleSave } from './use-sync.js';
 import { computeTableStats as computeStats } from './stats.js';
 import { generatePDFReport as buildPdfReport } from './pdf-report.js';
 
@@ -633,12 +633,64 @@ export const App = {
 
 
 
-            // --- Composition : chaque module reçoit le contexte partagé (ctx) et lui ajoute ses fonctions ---
-            const ctx = { breakSeconds, cancelSelection, config, countSanction, currentTimeoutTeam, dbStatusClass, dbStatusText, hasSanction, hasSavedData, isEditMode, isInBreak, isPeriodEnded, isTimeoutModalOpen, isTimerModalOpen, logs, matchData, matchInfo, matchState, opponentTeamPlayers, pendingAction, redCardModal, rt, secondarySelection, showNotification, syncCategorySelect, syncCompetitionSelect, teams, timeoutCount, timer, timerModal };
-            const { formattedTimeUp, isExtraPeriod, periodLimitSec, formattedTimeDown, periodName, formattedBreakTime, toggleTimer, tickSuspensions, getRemainingSuspension, formatSuspensionTime, openTimerModal, updateTimerFromElapsed, updateTimerFromRemaining, saveTimer, resetHalfTimeouts, cyclePeriod, adjustTimeout, canTakeTimeout, triggerTimeout, cancelTimeout, closeTimeoutModal, startBreak, startNextPeriod, closePeriodOverlay, tick } = useTimer(ctx); Object.assign(ctx, { formattedTimeUp, isExtraPeriod, periodLimitSec, formattedTimeDown, periodName, formattedBreakTime, toggleTimer, tickSuspensions, getRemainingSuspension, formatSuspensionTime, openTimerModal, updateTimerFromElapsed, updateTimerFromRemaining, saveTimer, resetHalfTimeouts, cyclePeriod, adjustTimeout, canTakeTimeout, triggerTimeout, cancelTimeout, closeTimeoutModal, startBreak, startNextPeriod, closePeriodOverlay, tick });
-            const { resolveRedCard, makeMatchId, addLatePlayer, startMatch, getTeamYellows, getStaffYellows, checkRules, mkFx, findPerson, revertEffects, pushLog, sortNumeric, openSecondary, processAction, assignSecondaryTarget, assignGoalie, undoLastAction, endMatch, fullReset, confirmReset, toggleSanction } = useMatchActions(ctx); Object.assign(ctx, { resolveRedCard, makeMatchId, addLatePlayer, startMatch, getTeamYellows, getStaffYellows, checkRules, mkFx, findPerson, revertEffects, pushLog, sortNumeric, openSecondary, processAction, assignSecondaryTarget, assignGoalie, undoLastAction, endMatch, fullReset, confirmReset, toggleSanction });
-            const { drawingState, canvas_arb1, canvas_arb2, canvas_sec, canvas_chrono, getCanvasRef, getPos, startDrawing, draw, stopDrawing, clearSig, redrawSig, restoreSignatures } = useSignatures(ctx); Object.assign(ctx, { drawingState, canvas_arb1, canvas_arb2, canvas_sec, canvas_chrono, getCanvasRef, getPos, startDrawing, draw, stopDrawing, clearSig, redrawSig, restoreSignatures });
-            const { setOnlineStatus, checkInternetConnection, refreshRestoreInfo, loadBackup, restoreLabel, requestWakeLock, buildSnapshot, saveToDB, scheduleSave } = useSync(ctx); Object.assign(ctx, { setOnlineStatus, checkInternetConnection, refreshRestoreInfo, loadBackup, restoreLabel, requestWakeLock, buildSnapshot, saveToDB, scheduleSave });
+            // --- Assemblage : contexte partagé, état des modules, puis fonctions liées au contexte ---
+            const appCtx = { breakSeconds, cancelSelection, config, countSanction, currentTimeoutTeam, dbStatusClass, dbStatusText, hasSanction, hasSavedData, isEditMode, isInBreak, isPeriodEnded, isTimeoutModalOpen, isTimerModalOpen, logs, matchData, matchInfo, matchState, opponentTeamPlayers, pendingAction, redCardModal, rt, secondarySelection, showNotification, syncCategorySelect, syncCompetitionSelect, teams, timeoutCount, timer, timerModal };
+            const { formattedTimeUp, isExtraPeriod, periodLimitSec, formattedTimeDown, periodName, formattedBreakTime } = createTimerState(appCtx); Object.assign(appCtx, { formattedTimeUp, isExtraPeriod, periodLimitSec, formattedTimeDown, periodName, formattedBreakTime });
+            const { mkFx, findPerson, revertEffects, confirmReset } = createMatchActionsState(appCtx); Object.assign(appCtx, { mkFx, findPerson, revertEffects, confirmReset });
+            const { drawingState, canvas_arb1, canvas_arb2, canvas_sec, canvas_chrono } = createSignaturesState(appCtx); Object.assign(appCtx, { drawingState, canvas_arb1, canvas_arb2, canvas_sec, canvas_chrono });
+            const { restoreLabel } = createSyncState(appCtx); Object.assign(appCtx, { restoreLabel });
+            const toggleTimer = (...a) => fn_toggleTimer(appCtx, ...a);
+            const tickSuspensions = (...a) => fn_tickSuspensions(appCtx, ...a);
+            const getRemainingSuspension = (...a) => fn_getRemainingSuspension(appCtx, ...a);
+            const formatSuspensionTime = (...a) => fn_formatSuspensionTime(appCtx, ...a);
+            const openTimerModal = (...a) => fn_openTimerModal(appCtx, ...a);
+            const updateTimerFromElapsed = (...a) => fn_updateTimerFromElapsed(appCtx, ...a);
+            const updateTimerFromRemaining = (...a) => fn_updateTimerFromRemaining(appCtx, ...a);
+            const saveTimer = (...a) => fn_saveTimer(appCtx, ...a);
+            const resetHalfTimeouts = (...a) => fn_resetHalfTimeouts(appCtx, ...a);
+            const cyclePeriod = (...a) => fn_cyclePeriod(appCtx, ...a);
+            const adjustTimeout = (...a) => fn_adjustTimeout(appCtx, ...a);
+            const canTakeTimeout = (...a) => fn_canTakeTimeout(appCtx, ...a);
+            const triggerTimeout = (...a) => fn_triggerTimeout(appCtx, ...a);
+            const cancelTimeout = (...a) => fn_cancelTimeout(appCtx, ...a);
+            const closeTimeoutModal = (...a) => fn_closeTimeoutModal(appCtx, ...a);
+            const startBreak = (...a) => fn_startBreak(appCtx, ...a);
+            const startNextPeriod = (...a) => fn_startNextPeriod(appCtx, ...a);
+            const closePeriodOverlay = (...a) => fn_closePeriodOverlay(appCtx, ...a);
+            const tick = (...a) => fn_tick(appCtx, ...a);
+            const resolveRedCard = (...a) => fn_resolveRedCard(appCtx, ...a);
+            const makeMatchId = (...a) => fn_makeMatchId(appCtx, ...a);
+            const addLatePlayer = (...a) => fn_addLatePlayer(appCtx, ...a);
+            const startMatch = (...a) => fn_startMatch(appCtx, ...a);
+            const getTeamYellows = (...a) => fn_getTeamYellows(appCtx, ...a);
+            const getStaffYellows = (...a) => fn_getStaffYellows(appCtx, ...a);
+            const checkRules = (...a) => fn_checkRules(appCtx, ...a);
+            const pushLog = (...a) => fn_pushLog(appCtx, ...a);
+            const sortNumeric = (...a) => fn_sortNumeric(appCtx, ...a);
+            const openSecondary = (...a) => fn_openSecondary(appCtx, ...a);
+            const processAction = (...a) => fn_processAction(appCtx, ...a);
+            const assignSecondaryTarget = (...a) => fn_assignSecondaryTarget(appCtx, ...a);
+            const assignGoalie = (...a) => fn_assignGoalie(appCtx, ...a);
+            const undoLastAction = (...a) => fn_undoLastAction(appCtx, ...a);
+            const endMatch = (...a) => fn_endMatch(appCtx, ...a);
+            const fullReset = (...a) => fn_fullReset(appCtx, ...a);
+            const toggleSanction = (...a) => fn_toggleSanction(appCtx, ...a);
+            const getCanvasRef = (...a) => fn_getCanvasRef(appCtx, ...a);
+            const getPos = (...a) => fn_getPos(appCtx, ...a);
+            const startDrawing = (...a) => fn_startDrawing(appCtx, ...a);
+            const draw = (...a) => fn_draw(appCtx, ...a);
+            const stopDrawing = (...a) => fn_stopDrawing(appCtx, ...a);
+            const clearSig = (...a) => fn_clearSig(appCtx, ...a);
+            const redrawSig = (...a) => fn_redrawSig(appCtx, ...a);
+            const restoreSignatures = (...a) => fn_restoreSignatures(appCtx, ...a);
+            const setOnlineStatus = (...a) => fn_setOnlineStatus(appCtx, ...a);
+            const checkInternetConnection = (...a) => fn_checkInternetConnection(appCtx, ...a);
+            const refreshRestoreInfo = (...a) => fn_refreshRestoreInfo(appCtx, ...a);
+            const loadBackup = (...a) => fn_loadBackup(appCtx, ...a);
+            const requestWakeLock = (...a) => fn_requestWakeLock(appCtx, ...a);
+            const buildSnapshot = (...a) => fn_buildSnapshot(appCtx, ...a);
+            const saveToDB = (...a) => fn_saveToDB(appCtx, ...a);
+            const scheduleSave = (...a) => fn_scheduleSave(appCtx, ...a);
 
             return {
                 matchState, hasSavedData, matchData, config, matchInfo, teams, timer, logs, isEditMode, editTimer,

@@ -2,12 +2,20 @@
 import { doc, setDoc, getDoc } from './vendor.js';
 import { localDateStr, withTimeout } from './utils.js';
 import { createActionEffects } from './effects.js';
+import { buildSnapshot, saveToDB } from './use-sync.js';
 
-export function useMatchActions(ctx) {
-            const { cancelSelection, config, countSanction, hasSanction, logs, matchData, matchInfo, matchState, opponentTeamPlayers, pendingAction, redCardModal, rt, secondarySelection, showNotification, teams, timer, formattedTimeUp } = ctx;
-            const buildSnapshot = (...a) => ctx.buildSnapshot(...a); // fourni par un module créé plus tard
-            const saveToDB = (...a) => ctx.saveToDB(...a); // fourni par un module créé plus tard
-            const resolveRedCard = (with2Min) => {
+export function createMatchActionsState(appCtx) {
+    const { matchData, teams } = appCtx;
+            // --- Effets réversibles : chaque action enregistre ce qu'elle modifie, ce qui permet un « Annuler » complet ---
+            const { mkFx, findPerson, revertEffects } = createActionEffects({ matchData, teams });
+
+            const confirmReset = ((...a) => fullReset(appCtx, ...a));
+
+    return { mkFx, findPerson, revertEffects, confirmReset };
+}
+
+export function resolveRedCard(appCtx, with2Min) {
+    const { matchInfo, redCardModal } = appCtx;
                 const p = redCardModal.player;
                 if (p && p.stats) {
                     p.stats.sanctions.push('RED');
@@ -19,17 +27,19 @@ export function useMatchActions(ctx) {
                 redCardModal.isOpen = false;
                 redCardModal.player = null;
                 redCardModal.teamKey = null;
-            };
+            
+}
 
-
-            const makeMatchId = () => {
+export function makeMatchId(appCtx) {
+    const { matchInfo } = appCtx;
                 const d = (matchInfo.date || localDateStr()).replace(/-/g, '');
                 const t = (matchInfo.time || '').replace(':', '');
                 return `${d}-${t || 'XXXX'}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
-            };
+            
+}
 
-
-            const addLatePlayer = (tKey) => {
+export function addLatePlayer(appCtx, tKey) {
+    const { showNotification, teams } = appCtx;
                 const numRaw = prompt("Numéro du nouveau joueur ?");
                 if (!numRaw || !numRaw.trim()) return;
                 const num = numRaw.trim();
@@ -40,10 +50,11 @@ export function useMatchActions(ctx) {
                     id: Date.now() + Math.random(), number: num, lastname, firstname: '', isGoalie, isPresent: true,
                     stats: { goals: 0, shots: 0, saves: 0, conceded: 0, sanctions: [] }, suspensionRemaining: 0
                 });
-            };
+            
+}
 
-
-            const startMatch = async () => {
+export async function startMatch(appCtx) {
+    const { config, matchInfo, matchState, rt, showNotification, teams } = appCtx;
                 const missingFields = [];
 
                 // 1. Validations Infos Générales
@@ -112,7 +123,7 @@ export function useMatchActions(ctx) {
                 }
 
                 if (!matchInfo.options.extraDuration) matchInfo.options.extraDuration = 5;
-                matchInfo.matchId = (matchInfo.matchId || '').trim() || makeMatchId();
+                matchInfo.matchId = (matchInfo.matchId || '').trim() || makeMatchId(appCtx);
 
                 if (rt.protectBackup && !confirm("Une sauvegarde de match (en cours ou terminé) existe sur cet appareil.\nLa remplacer par ce nouveau match ?")) return;
 
@@ -140,78 +151,85 @@ export function useMatchActions(ctx) {
                 
                 matchState.value = 'live';
                 
-                setTimeout(() => saveToDB(true), 100);
-            };
+                setTimeout(() => saveToDB(appCtx, true), 100);
+            
+}
 
-            // RULES LOGIC HELPERS
-            const getTeamYellows = (teamKey) => {
+// RULES LOGIC HELPERS
+export function getTeamYellows(appCtx, teamKey) {
+    const { teams } = appCtx;
                  let count = 0;
                  teams[teamKey].players.forEach(p => { if(p.stats && p.stats.sanctions.includes('YELLOW')) count++; });
                  return count;
-            };
+            
+}
 
-            const getStaffYellows = (teamKey) => {
+export function getStaffYellows(appCtx, teamKey) {
+    const { teams } = appCtx;
                  let count = 0;
                  teams[teamKey].staff.forEach(s => { if(s.stats && s.stats.sanctions.includes('YELLOW')) count++; });
                  return count;
-            };
+            
+}
 
-
-            const checkRules = (target, teamKey, type) => {
+export function checkRules(appCtx, target, teamKey, type) {
                 if(type === 'YELLOW') {
                     if(!target.stats) return null; // Safe check
                     if(target.stats.sanctions.includes('YELLOW')) return "Ce joueur a déjà un avertissement.";
                     if(target.stats.sanctions.includes('2min')) return "Joueur déjà exclu (2'), pas d'avertissement possible.";
-                    if(!target.role && getTeamYellows(teamKey) >= 3) return "L'équipe a déjà atteint 3 avertissements.";
-                    if(target.role && getStaffYellows(teamKey) >= 1) return "Le staff a déjà reçu un avertissement.";
+                    if(!target.role && getTeamYellows(appCtx, teamKey) >= 3) return "L'équipe a déjà atteint 3 avertissements.";
+                    if(target.role && getStaffYellows(appCtx, teamKey) >= 1) return "Le staff a déjà reçu un avertissement.";
                 }
                 return null;
-            };
+            
+}
 
-
-            // --- Effets réversibles : chaque action enregistre ce qu'elle modifie, ce qui permet un « Annuler » complet ---
-            const { mkFx, findPerson, revertEffects } = createActionEffects({ matchData, teams });
-
-            // Chaque ligne du journal porte maintenant la période et des identifiants structurés (plus de recherche dans du texte)
-            const pushLog = (entry, fxList) => {
+// Chaque ligne du journal porte maintenant la période et des identifiants structurés (plus de recherche dans du texte)
+export function pushLog(appCtx, entry, fxList) {
+    const { formattedTimeUp, logs, matchData, timer } = appCtx;
                 logs.value.push({
                     timeStr: formattedTimeUp.value, period: timer.period, score: `${matchData.homeScore}-${matchData.guestScore}`,
                     ...entry, fx: fxList || []
                 });
-            };
+            
+}
 
-            const sortNumeric = (a, b) => (parseInt(a.number) || 999) - (parseInt(b.number) || 999);
+export function sortNumeric(appCtx, a, b) {
+        return (parseInt(a.number) || 999) - (parseInt(b.number) || 999);
+}
 
-            const openSecondary = (mode, title, list, nullText) => {
+export function openSecondary(appCtx, mode, title, list, nullText) {
+    const { secondarySelection } = appCtx;
                 secondarySelection.mode = mode; secondarySelection.title = title; secondarySelection.list = list;
                 secondarySelection.nullOptionText = nullText; secondarySelection.isOpen = true;
-            };
+            
+}
 
-
-            const processAction = (type) => {
+export function processAction(appCtx, type) {
+    const { cancelSelection, matchInfo, mkFx, opponentTeamPlayers, pendingAction, secondarySelection, showNotification } = appCtx;
                 const { target, teamKey } = pendingAction;
                 if (!target) return;
-                const error = checkRules(target, teamKey, type);
+                const error = checkRules(appCtx, target, teamKey, type);
                 if(error) { showNotification(error); cancelSelection(); return; }
                 pendingAction.lastType = type;
 
                 const all = [...opponentTeamPlayers.value];
-                const goalies = all.filter(p => p.isGoalie).sort(sortNumeric);
-                const shooters = [...all].sort(sortNumeric);
+                const goalies = all.filter(p => p.isGoalie).sort(((...a) => sortNumeric(appCtx, ...a)));
+                const shooters = [...all].sort(((...a) => sortNumeric(appCtx, ...a)));
 
                 const autoGoalie = (mode) => {
                     if (goalies.length > 1) return false;
                     secondarySelection.mode = mode;
-                    assignSecondaryTarget(goalies[0] || null);
+                    assignSecondaryTarget(appCtx, goalies[0] || null);
                     return true;
                 };
-                if (type === '7M_MISS')  { if (!autoGoalie('GOALIE_FACED_7M_MISS')) openSecondary('GOALIE_FACED_7M_MISS', "Face à quel gardien ?", goalies, "Cage Vide / Inconnu"); return; }
-                if (type === 'GOAL' || type === '7M_GOAL') { if (!autoGoalie('GOALIE_CONCEDED')) openSecondary('GOALIE_CONCEDED', "Qui a encaissé ?", goalies, "Cage Vide / Pas de Gardien"); return; }
-                if (type === '7M_SAVE')  { openSecondary('SHOOTER_MISSED_7M', "Qui a tiré ?", shooters, "Tireur Inconnu"); return; }
-                if (type === '7M_CONCEDED') { openSecondary('SHOOTER_SCORED_7M', "Qui a marqué ?", shooters, "Tireur Inconnu"); return; }
+                if (type === '7M_MISS')  { if (!autoGoalie('GOALIE_FACED_7M_MISS')) openSecondary(appCtx, 'GOALIE_FACED_7M_MISS', "Face à quel gardien ?", goalies, "Cage Vide / Inconnu"); return; }
+                if (type === 'GOAL' || type === '7M_GOAL') { if (!autoGoalie('GOALIE_CONCEDED')) openSecondary(appCtx, 'GOALIE_CONCEDED', "Qui a encaissé ?", goalies, "Cage Vide / Pas de Gardien"); return; }
+                if (type === '7M_SAVE')  { openSecondary(appCtx, 'SHOOTER_MISSED_7M', "Qui a tiré ?", shooters, "Tireur Inconnu"); return; }
+                if (type === '7M_CONCEDED') { openSecondary(appCtx, 'SHOOTER_SCORED_7M', "Qui a marqué ?", shooters, "Tireur Inconnu"); return; }
                 // CORRECTION : « but encaissé » (bouton du gardien) = l'ADVERSAIRE marque (mode distinct, comme pour le 7m)
-                if (type === 'CONCEDED') { openSecondary('SHOOTER_SCORED', "Qui a marqué ?", shooters, "Tireur Inconnu"); return; }
-                if (type === 'SAVE')     { openSecondary('SHOOTER_MISSED', "Qui a tiré ?", shooters, "Tireur Inconnu"); return; }
+                if (type === 'CONCEDED') { openSecondary(appCtx, 'SHOOTER_SCORED', "Qui a marqué ?", shooters, "Tireur Inconnu"); return; }
+                if (type === 'SAVE')     { openSecondary(appCtx, 'SHOOTER_MISSED', "Qui a tiré ?", shooters, "Tireur Inconnu"); return; }
 
                 // --- Actions directes ---
                 const fx = mkFx();
@@ -238,15 +256,16 @@ export function useMatchActions(ctx) {
                 } else {
                     fx.sanction(target, type);
                 }
-                pushLog({
+                pushLog(appCtx, {
                     team: teamKey, action: label, actorNumber: target.number || target.role, actorName: target.lastname, details: '',
                     ...(shot ? { shot } : {})
                 }, fx.list);
                 cancelSelection();
-            };
+            
+}
 
-
-            const assignSecondaryTarget = (secondary) => {
+export function assignSecondaryTarget(appCtx, secondary) {
+    const { cancelSelection, mkFx, pendingAction, secondarySelection } = appCtx;
                 const { target, teamKey, lastType } = pendingAction;
                 const mode = secondarySelection.mode;
                 const fx = mkFx();
@@ -255,14 +274,14 @@ export function useMatchActions(ctx) {
 
                 if (mode === 'GOALIE_FACED_7M_MISS') {
                     fx.stat(target, 'shots', 1);
-                    pushLog({ team: teamKey, action: 'JET DE 7M RATÉ', actorNumber: target.number, actorName: target.lastname,
+                    pushLog(appCtx, { team: teamKey, action: 'JET DE 7M RATÉ', actorNumber: target.number, actorName: target.lastname,
                         details: secondary ? `Face à #${secondary.number} ${secondary.lastname}` : 'Cage vide',
                         shot: { shooterId: target.id, goalieId: sid, result: 'miss', seven: true, faced: !!secondary } }, fx.list);
                 } else if (mode === 'SHOOTER_MISSED_7M' || mode === 'SHOOTER_MISSED') {
                     const seven = mode === 'SHOOTER_MISSED_7M';
                     fx.stat(target, 'saves', 1);
                     if (secondary) fx.stat(secondary, 'shots', 1);
-                    pushLog({ team: teamKey, action: seven ? '7m ARRÊT' : 'ARRÊT', actorNumber: target.number, actorName: target.lastname,
+                    pushLog(appCtx, { team: teamKey, action: seven ? '7m ARRÊT' : 'ARRÊT', actorNumber: target.number, actorName: target.lastname,
                         details: secondary ? `Sur tir de #${secondary.number} ${secondary.lastname}` : 'Tireur Inconnu',
                         shot: { shooterId: sid, goalieId: target.id, result: 'save', seven, faced: true } }, fx.list);
                 } else if (mode === 'SHOOTER_SCORED_7M' || mode === 'SHOOTER_SCORED') {
@@ -271,7 +290,7 @@ export function useMatchActions(ctx) {
                     fx.score(opp, 1);
                     fx.stat(target, 'conceded', 1);
                     if (secondary) { fx.stat(secondary, 'goals', 1); fx.stat(secondary, 'shots', 1); }
-                    pushLog({ team: opp, action: seven ? 'BUT 7m' : 'BUT', actorNumber: secondary ? secondary.number : '?',
+                    pushLog(appCtx, { team: opp, action: seven ? 'BUT 7m' : 'BUT', actorNumber: secondary ? secondary.number : '?',
                         actorName: secondary ? secondary.lastname : 'Inconnu', details: `Face à #${target.number} ${target.lastname}`,
                         shot: { shooterId: sid, goalieId: target.id, result: 'goal', seven, faced: true } }, fx.list);
                 } else if (mode === 'GOALIE_CONCEDED') {
@@ -281,42 +300,47 @@ export function useMatchActions(ctx) {
                     fx.stat(target, 'goals', 1);
                     fx.stat(target, 'shots', 1);
                     if (secondary) fx.stat(secondary, 'conceded', 1);
-                    pushLog({ team: teamKey, action: seven ? 'BUT (7m)' : 'BUT', actorNumber: target.number, actorName: target.lastname,
+                    pushLog(appCtx, { team: teamKey, action: seven ? 'BUT (7m)' : 'BUT', actorNumber: target.number, actorName: target.lastname,
                         details: secondary ? `Face à #${secondary.number} ${secondary.lastname}` : 'Cage vide',
                         shot: { shooterId: target.id, goalieId: sid, result: 'goal', seven, faced: !!secondary } }, fx.list);
                 }
                 cancelSelection();
-            };
+            
+}
 
+export function assignGoalie(appCtx, g) {
+        return assignSecondaryTarget(appCtx, g);
+}
 
-            const assignGoalie = (g) => assignSecondaryTarget(g);
-
-
-            // ANNULER : défait réellement tout (score, stats, sanctions, exclusion en cours, temps mort)
-            const undoLastAction = () => {
+// ANNULER : défait réellement tout (score, stats, sanctions, exclusion en cours, temps mort)
+export function undoLastAction(appCtx) {
+    const { logs, matchData, revertEffects } = appCtx;
                 if (!logs.value.length) return;
                 const l = logs.value.pop();
                 if (l.fx) { revertEffects(l.fx); }
                 else if (l.action && l.action.includes('BUT')) { // anciens journaux (avant correction)
                     if (l.team === 'home') matchData.homeScore = Math.max(0, matchData.homeScore - 1); else matchData.guestScore = Math.max(0, matchData.guestScore - 1);
                 }
-            };
+            
+}
 
-
-            const endMatch = () => {
+export function endMatch(appCtx) {
+    const { matchState, timer } = appCtx;
                 if (confirm("Terminer le match et passer à la feuille d'arbitrage (rapports et signatures) ?\n\nVous pourrez revenir au match avec le bouton « Retour ».")) {
                     timer.running = false;
                     matchState.value = 'post-match';
-                    saveToDB(true);
+                    saveToDB(appCtx, true);
                 }
-            };
+            
+}
 
-            const fullReset = async () => {
+export async function fullReset(appCtx) {
+    const { matchInfo, matchState, rt } = appCtx;
                 if (confirm("Effacer DÉFINITIVEMENT ce match (sauvegarde de cet appareil comprise) et recommencer à zéro ?\n\nAssurez-vous d'avoir exporté le PDF.")) {
                     // Clôture définitive : un match signé passe en « finished » (verrouillé côté Firestore) avant l'effacement local
                     if (rt.db && matchState.value === 'post-match') {
                         try {
-                            const snap = JSON.parse(JSON.stringify({ ...buildSnapshot(), status: 'finished' }));
+                            const snap = JSON.parse(JSON.stringify({ ...buildSnapshot(appCtx), status: 'finished' }));
                             await withTimeout(setDoc(doc(rt.db, 'matches', matchInfo.matchId || rt.matchDocId), snap), 4000);
                         } catch (e) { console.warn('Clôture cloud impossible', e); }
                     }
@@ -325,13 +349,12 @@ export function useMatchActions(ctx) {
                     localStorage.removeItem('fdme_match_id');
                     location.reload();
                 }
-            };
+            
+}
 
-            const confirmReset = fullReset;
-
-
-            const toggleSanction = (p, type, teamKey) => {
-                const error = checkRules(p, teamKey, type);
+export function toggleSanction(appCtx, p, type, teamKey) {
+    const { countSanction, hasSanction, redCardModal, showNotification } = appCtx;
+                const error = checkRules(appCtx, p, teamKey, type);
                 if(error && !hasSanction(p, type) && type !== '2min') { showNotification(error); return; }
                 if (!p.stats) return;
 
@@ -364,7 +387,5 @@ export function useMatchActions(ctx) {
                         p.stats.sanctions.push(type);
                     }
                 }
-            };
             
-            return { resolveRedCard, makeMatchId, addLatePlayer, startMatch, getTeamYellows, getStaffYellows, checkRules, mkFx, findPerson, revertEffects, pushLog, sortNumeric, openSecondary, processAction, assignSecondaryTarget, assignGoalie, undoLastAction, endMatch, fullReset, confirmReset, toggleSanction };
 }
