@@ -175,7 +175,7 @@ t('sauvegarde locale contient chrono + période + flags', raw.timer && raw.timer
 // terminer le match
 api.endMatch();
 await sleep(100);
-t('C5 fin de match : statut « finished » envoyé au cloud', cloud.get(key) && cloud.get(key).status === 'finished', JSON.stringify(cloud.get(key) && cloud.get(key).status));
+t('C5 fin de match : statut « signing » (non verrouillé) envoyé au cloud', cloud.get(key) && cloud.get(key).status === 'signing', JSON.stringify(cloud.get(key) && cloud.get(key).status));
 // signatures
 api.matchInfo.signatures.arb1 = 'data:image/png;base64,AAA';
 // « rechargement » : nouvelle instance simulée par loadBackup sur état modifié
@@ -239,10 +239,22 @@ t('pied de page « Page i / N »', calls.some(c => c[0] === 'text' && typeof c[1
 t('score de mi-temps et temps morts écrits', calls.some(c => c[0] === 'text' && typeof c[1] === 'string' && c[1].startsWith('Mi-temps :')));
 
 console.log('\n== Fin de match / nouvelle rencontre ==');
-api.fullReset();
+api.matchState.value = 'post-match';
+await api.fullReset();
+t('clôture : statut « finished » écrit avant effacement', cloud.get(key) && cloud.get(key).status === 'finished');
 t('fullReset : sauvegarde et ID supprimés + rechargement', !localStorage.getItem('fdme_v4_backup') && !localStorage.getItem('fdme_match_id') && globalThis.__reloaded === true);
 await sleep(200);
 t('fullReset : aucune sauvegarde recréée', !localStorage.getItem('fdme_v4_backup'));
+
+
+console.log('\n== Contrôle de câblage des modules (aucune référence manquante) ==');
+const refErrors = [];
+for (const [name, fn] of Object.entries(api)) {
+  if (typeof fn !== 'function') continue;
+  try { const r = fn(); if (r && typeof r.then === 'function') await r.catch(e => { if (e instanceof ReferenceError) refErrors.push(name + ': ' + e.message); }); }
+  catch (e) { if (e instanceof ReferenceError) refErrors.push(name + ': ' + e.message); }
+}
+t('toutes les fonctions exposées s\'exécutent sans ReferenceError (' + Object.keys(api).length + ' membres)', refErrors.length === 0, refErrors.join(' | '));
 
 console.log(`\nRÉSULTAT : ${pass} OK, ${fail} échec(s)`);
 process.exit(fail ? 1 : 0);

@@ -16,7 +16,11 @@ En production : héberger tout le dossier en HTTPS (GitHub Pages, Firebase Hosti
 | `index.html` | Gabarit Vue (écrans : configuration, match, fin de match) |
 | `css/styles.css` | Styles (thème « liquid glass », couleurs Cloud Dancer / Strong Cyan / Dusty Lavender) |
 | `js/main.js` | Point d'entrée |
-| `js/app.js` | État et logique du match : chrono, actions, sanctions, sauvegarde locale/cloud, restauration, signatures |
+| `js/app.js` | Cœur : état partagé (match, équipes, modales, créateur d'équipes) et assemblage des modules ci-dessous |
+| `js/use-timer.js` | Chrono (horloge réelle), périodes, exclusions, pause, temps morts |
+| `js/use-match-actions.js` | Démarrage du match, buts/sanctions/arrêts, annulation, fin de match, remise à zéro |
+| `js/use-sync.js` | Réseau, sauvegarde locale + Firestore, restauration, écran allumé |
+| `js/use-signatures.js` | Signatures tactiles (canvas) de la feuille de fin de match |
 | `js/effects.js` | Effets réversibles des actions (rend « Annuler » exact) |
 | `js/stats.js` | Statistiques par joueur, calculées depuis le journal structuré |
 | `js/pdf-report.js` | Génération du PDF officiel |
@@ -28,10 +32,13 @@ En production : héberger tout le dossier en HTTPS (GitHub Pages, Firebase Hosti
 | `tests/run.mjs` | Scénarios du plan de test (score, annuler, exclusions, sauvegarde, PDF) |
 | `firestore.rules.example` | Exemple de règles de sécurité |
 
+## Architecture des modules
+Chaque `use-*.js` est une fonction `useXxx(ctx)` : elle reçoit le contexte partagé (`ctx` : état du cœur + fonctions des modules précédents), et retourne ses fonctions. Les variables mutables partagées (connexion, drapeaux de sauvegarde…) vivent dans l'objet `rt`. Une dépendance vers un module créé plus tard (ex. `saveToDB` appelée par le chrono) passe par un appel différé `ctx.nom(...)`.
+
 ## Principes de conception
 - Le **journal** (`logs`) est la source de vérité : chaque ligne porte période, identifiants du tireur/gardien et `fx` (effets réversibles).
 - Les exclusions sont des **secondes restantes** décomptées chrono en marche (valables à travers la mi-temps).
 - La sauvegarde locale suit chaque changement ; Firestore reçoit le match pendant et après la rencontre.
 
 ## Pistes suivantes
-Découper `js/app.js` en composables (`useTimer`, `useMatchActions`, `useSync`, `useSignatures`), barre d'actions fixe en saisie, presets de règles par catégorie, suivi du gardien en cage.
+Extraire du cœur le créateur d'équipes (`useTeamCreator`) et les notes/modales, barre d'actions fixe en saisie, presets de règles par catégorie, suivi du gardien en cage.

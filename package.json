@@ -1,6 +1,6 @@
 {
   "name": "handball-electronic-match-sheet",
-  "version": "5.129.1",
+  "version": "5.130.0",
   "private": true,
   "type": "module",
   "description": "Feuille de match électronique de handball (Vue 3 + Firebase, sans étape de build)",
