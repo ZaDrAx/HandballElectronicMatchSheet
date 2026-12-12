@@ -6,7 +6,9 @@ Application Vue 3 + Firebase (Firestore) sans étape de build : des modules ES c
 Les modules ES ne fonctionnent pas en ouvrant `index.html` directement (`file://`). Il faut un serveur :
 
     npm start        # ou : python3 -m http.server 8000   puis http://localhost:8000
-    npm test         # tests de non-régression (Node ≥ 18, aucun réseau requis)
+    npm test         # tests unitaires par module + test d'intégration (Node ≥ 22, aucun réseau requis)
+    npm run lint     # détecte les variables non définies (après `npm install`)
+    npm run format   # mise en forme (prettier)
 
 En production : héberger tout le dossier en HTTPS (GitHub Pages, Firebase Hosting, votre site). `sw.js` doit rester à la racine : il permet d'ouvrir l'application hors ligne après une première visite.
 
@@ -29,7 +31,9 @@ En production : héberger tout le dossier en HTTPS (GitHub Pages, Firebase Hosti
 | `js/vendor.js` | Dépendances externes (Vue, Firebase, Bootstrap) : un seul endroit pour changer de version |
 | `js/config/firebase-config.js` | Configuration Firebase (publique ; la sécurité = règles Firestore) |
 | `js/error-trap.js` | Bandeau d'erreurs |
-| `tests/run.mjs` | Scénarios du plan de test (score, annuler, exclusions, sauvegarde, PDF) |
+| `tests/*.test.mjs` | Tests unitaires par module (importent directement les fonctions : `timer`, `actions`, `sync`, `stats`, `effects`, `pdf`, `utils`) |
+| `tests/_env.mjs`, `loader.mjs`, `vendor.shim.mjs` | Environnement simulé (navigateur, Vue, Firebase) ; `js/vendor.js` est redirigé vers la simulation |
+| `tests/run.mjs` | Test d'intégration : scénarios complets du plan de test (score, annuler, exclusions, sauvegarde, PDF) |
 | `firestore.rules.example` | Exemple de règles de sécurité |
 
 ## Architecture des modules
@@ -42,3 +46,14 @@ Chaque `use-*.js` exporte des **fonctions de premier niveau** `maFonction(ctx, .
 
 ## Pistes suivantes
 Extraire du cœur le créateur d'équipes et les notes/modales (`use-team-creator.js`), barre d'actions fixe en saisie, presets de règles par catégorie, suivi du gardien en cage.
+
+## Graphify : ce qu'il voit et ce qu'il ne voit pas
+Graphify indexe les définitions de premier niveau et les appels directs entre elles (`graphify_callers`, `graphify_impact`, `graphify_tests_for`). Zones aveugles connues :
+- les appels faits **dans des fonctions anonymes** (`setTimeout(() => …)`, `watch(…)`, `onMounted(…)`) ne sont pas reliés ; ex. `scheduleSave` → `saveToDB` n'apparaît pas ;
+- `js/app.js` appelle les fonctions des modules par des raccourcis liés au contexte (`const saveToDB = (...a) => fn_saveToDB(appCtx, ...a)`) : ces appels n'apparaissent pas non plus ;
+- le gabarit `index.html` n'est pas analysé.
+Pour une modification importante, croiser le résultat de Graphify avec une recherche de texte du nom de la fonction.
+
+## Conventions
+- Toute nouvelle action = une **fonction exportée de premier niveau** `nom(appCtx, ...)` dans le module concerné, avec son test unitaire.
+- Les fonctions qui n'ont pas besoin du contexte n'en reçoivent pas (`sortNumeric`, `formatSuspensionTime`…).

@@ -1,11 +1,19 @@
 {
   "name": "handball-electronic-match-sheet",
-  "version": "5.131.0",
+  "version": "5.132.0",
   "private": true,
   "type": "module",
   "description": "Feuille de match électronique de handball (Vue 3 + Firebase, sans étape de build)",
   "scripts": {
     "start": "python3 -m http.server 8000",
-    "test": "node tests/run.mjs"
+    "test": "node --import ./tests/register.mjs --test tests/*.test.mjs && node tests/run.mjs",
+    "test:unit": "node --import ./tests/register.mjs --test tests/*.test.mjs",
+    "test:integration": "node tests/run.mjs",
+    "lint": "eslint js",
+    "format": "prettier --write \"js/**/*.js\" \"css/**/*.css\""
+  },
+  "devDependencies": {
+    "eslint": "^9.0.0",
+    "prettier": "^3.0.0"
   }
 }
